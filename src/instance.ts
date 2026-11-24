@@ -1,10 +1,10 @@
 // Telegram 连接器实例（每 bot 一个）：getUpdates 长轮询生命周期 + 状态上报 +
 // 原始载荷上行（host.ingest）+ 发送原语（net.*）。
 //
-// B⁺ T4.1：轮询循环迁上 SDK NetKit 的 longPoll 驱动（游标生命周期/fatal 分档/
-// 批次摄取留本包 spec——驱动只承担机械不变量：批全摄完才推进游标、指数退避、
-// abort 即时、失败逐次上报 degraded）；发送节流/媒体物化/魔数嗅探/时钟全部
-// 走 ctx.net——测试驱动权统一收口 FakeNetKit，包内零测试注入管道。
+// 轮询循环使用 SDK NetKit 的 longPoll 驱动。游标生命周期、fatal 分档与批次摄取
+// 由本包 spec 决定；驱动只承担机械不变量：整批摄取完成才推进游标、指数退避、
+// abort 即时生效、失败逐次上报 degraded。发送节流、媒体物化、魔数嗅探与时钟全部
+// 使用 ctx.net；测试经 FakeNetKit 注入。
 //
 // 与 QQ（WS Gateway + RESUME）的本质差异：
 // - 长轮询无会话概念，断线连续性 = StatePort 持久化的 poll:offset（重启凭它补拉；
@@ -268,7 +268,7 @@ export function createTelegramInstance(
       await kit.longPoll(
         {
           // 游标 = 下一次 getUpdates 的 offset 参数（last update_id + 1；0=首拉）。
-          // StatePort 值 = JSON 文本（B⁺ T6 字符串化；旧数据本就是 stringify 数字，兼容）
+          // StatePort 值 = JSON 文本。
           loadCursor: async () => {
             const raw = await ctx.state.get("poll:offset");
             return parseJsonWith(z.number(), raw ?? "") ?? 0;
@@ -296,8 +296,8 @@ export function createTelegramInstance(
             };
           },
           onItem: async (item) => {
-            // 批次层已过 schema；此处是驱动契约（items: unknown[]）的兜底窄化——
-            // 违规告警（不含正文）后跳过单条，不挡同批其余消息
+            // 逐条再次校验，防止驱动层在运行时偏离类型契约；违规时只告警
+            // 并跳过该条（不含正文），不影响同批其他消息
             const parsed = TelegramUpdateSchema.safeParse(item);
             if (!parsed.success) {
               log.warn("poll item failed wire schema", {

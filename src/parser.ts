@@ -1,6 +1,5 @@
-// Telegram parser（P5 契约 v2 自 core 下沉，2026-11-17）：Update → NormalizedMessage
-// + InboundEffect。解读权在插件（决策 #8）——core ingest 表驱动按 payload.platform
-// 路由到 plugin.normalize，core 不再持有任何平台 parser（src/normalize/telegram.ts 已删）。
+// Telegram parser：Update → NormalizedMessage + InboundEffect。解读权在插件：
+// core ingest 按 payload.platform 路由到 plugin.normalize，core 不持有平台 parser。
 //
 // 映射决策（每条都是平台语义翻译，不是猜测）：
 // - scope：chat.type=private → "chat"；group/supergroup → "group"（channel 不消费）

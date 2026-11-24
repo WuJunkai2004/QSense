@@ -1,9 +1,8 @@
 // Telegram Bot API 客户端（每 bot 一个）：JSON/Multipart 两路 + 可操作错误翻译。
-// B⁺ T4.1：传输机械走 SDK NetKit（HttpClient 统一超时/中止合并/unref 定时器），
-// 应答经本包 wire schema（zod）校验——网络层出来的数据 = 插件声明类型，无盲转型；
-// 测试驱动权统一收口到 FakeNetKit（包内不再自持 overrides.fetch / 假端点管道）。
-// 分仓纪律：connector 只做网络（字节进出与机械编解码），不解码、不判断——
-// 载荷解读权在本包 normalize parser。
+// 传输机械走 SDK NetKit（HttpClient 统一超时/中止合并/unref 定时器），应答经本包
+// wire schema（zod）校验。测试统一通过 FakeNetKit 注入，包内不持有 fetch overrides。
+// connector 只做网络（字节进出与机械编解码），不解读载荷语义；payload 解读由本包
+// normalize parser 承担。
 //
 // 信封语义（不在 NetKit json() 层做，保错误保真）：Telegram 业务错误走应答体
 // {ok:false, error_code, description} 且 HTTP 状态同步 4xx/5xx——错误体的
@@ -270,8 +269,8 @@ export interface TelegramInboundPayload {
   mediaBlobs?: Record<string, string>;
 }
 
-/** 信封 wire schema（B⁺ T5）：plugin.normalize 头部 safeParse 入口——形状违规
- * = 可观测丢弃 + warn（与容错丢弃语义一致，不再盲信类型标注） */
+/** 信封 wire schema：plugin.normalize 头部 safeParse 入口——形状违规时记录
+ *  warn 并丢弃。 */
 export const TelegramInboundPayloadSchema = z.looseObject({
   platform: z.literal("telegram"),
   update: TelegramUpdateSchema,

@@ -1,7 +1,5 @@
 // Telegram 连接器插件声明面（ConnectorPlugin）：caps / credentialSchema /
-// hooks（verifyCredential）/ create。P3.5 试金石（2026-11-16）——
-// 纯外挂包进场：core 预期改动仅 normalize/telegram parser + ingest 路由 +
-// Sender caps 感知路由三处（「抽象不泄漏」的试金石账本）。
+// hooks（verifyCredential）/ create。平台差异通过 caps 与 hooks 声明，不进入宿主。
 //
 // 平台语义判定（与 QQ 的差异全部走 caps 声明，不进宿主）：
 // - passiveWindow=false：Telegram 无被动窗口概念，任意时刻可发 → 发送只走
@@ -11,8 +9,8 @@
 // - recall=true：deleteMessage（bot 只能删自己的消息）；
 // - media 全支持：图（sendPhoto）/语音（sendVoice，OGG/MP3/M4A）。
 //
-// B⁺ T4.1：测试驱动权收口——opts.net 注入 FakeNetKit（verifyCredential 的
-// 控制面 HTTP；缺省真 NetKit）。实例数据面一律用宿主 ctx.net。
+// 测试驱动：opts.net 注入 FakeNetKit 供 verifyCredential 的控制面 HTTP 使用；
+// 缺省为真 NetKit。实例数据面一律使用宿主 ctx.net。
 // 自身身份（getMe）内聚在本插件：create 时 fire-and-forget 拉取（失败只降级
 // atMe 精度，wait 层从宽兜底），实例不感知身份——身份是 parser 的判定依据，
 // 归插件自持（identities 缓存）。
@@ -82,9 +80,9 @@ export function createTelegramConnector(
       quota: false,
       proactiveOptIn: false, // Telegram：无 opt 事件概念，凭 chat_id 直发
     },
-    // 契约 v2：解读权在本插件——core ingest 表驱动按 payload.platform="telegram" 路由到此。
-    // B⁺ T5：信封过 wire schema（safeParse）——形状违规 = 可观测丢弃 + warn
-    //（路由已保证 platform 匹配本插件，schema 失败即本平台载荷损坏，不容错放行）。
+    // 解读权在本插件：core ingest 按 payload.platform="telegram" 路由到此。
+    // 信封先过 wire schema；形状违规时记录 warn 并丢弃。路由已保证 platform
+    // 匹配本插件，因此 schema 失败即本平台载荷损坏，不做容错放行。
     normalize: (botId, payload): NormalizedInbound | null => {
       const p = TelegramInboundPayloadSchema.safeParse(payload);
       if (!p.success) {
@@ -149,7 +147,7 @@ export function createTelegramConnector(
     create: (ctx: PluginContext, creds) => {
       const api = createTelegramApi(ctx.net.http({ timeoutMs: 30_000 }), creds.credential["token"] ?? "");
       // 自身身份一次性获取（atMe 判定依据）：失败只降级精度，不阻塞实例启动。
-      // （内聚收口：身份归插件自持，实例不感知——T4.1 删除 onIdentity 回调）
+      // 身份由插件自持，实例不感知。
       api.call("getMe", TelegramMeSchema)
         .then((me) => {
           identities.set(creds.botId, {
