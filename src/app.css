@@ -668,6 +668,17 @@ body,
   gap: 0;
   min-height: 380px;
 }
+/* 多平台并存时的平台选择行（表单字段与扫码登录流随所选平台切换） */
+.addbot-platform {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.addbot-platform .addbot-col-title {
+  margin-bottom: 0;
+  flex: none;
+}
 .addbot-left {
   flex: 1;
   min-width: 0;
