@@ -120,4 +120,4 @@
 | `src/plugin.ts` | 插件声明面（caps / 凭据 / 扫码路由 / 校验钩子）                   |
 | `src/texts.ts`  | 包内文案（zh/en）                                                 |
 
-测试位于宿主仓 `test/weixin-*.test.ts`（parser / api / media / connector / qrlogin 五个文件，含 SDK conformance harness 验收），全部使用假 fetch 或本地 HTTP 台架，零真实网络。改协议代码前先核对本文「协议事实速查」与 `test/weixin-api.test.ts`、`test/weixin-media.test.ts` 的规格。
+测试位于宿主仓 `test/weixin-*.test.ts`（parser / api / media / connector / qrlogin 五个文件，含 SDK conformance harness 验收），驱动统一为 FakeNetKit（`opts.net` 管控制面、`ctx.net` 管数据面：脚本化 http 应答 / longPoll 条目 / 时钟），零真实网络、包内零 overrides。改协议代码前先核对本文「协议事实速查」与 `test/weixin-api.test.ts`、`test/weixin-media.test.ts` 的规格；改包源码后先回宿主仓 `npm run build` 再跑测试（包名导入解析到 dist）。
