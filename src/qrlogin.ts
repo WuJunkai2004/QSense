@@ -1,4 +1,4 @@
-// 微信扫码登录（配对握手）。协议事实（参照实现 2.4.10 auth/login-qr.ts，2026-11-24 解包核对）：
+// 微信扫码登录（配对握手）。协议事实（协议基准 2.4.10）：
 //   1) POST ilink/bot/get_bot_qrcode?bot_type=3  body {local_token_list}  → {qrcode, qrcode_img_content}
 //      —— qrcode_img_content 是二维码内容（前端本地渲染）；qrcode 是轮询令牌（只留服务端内存）
 //      —— local_token_list = 本端已注册 bot 的 token（至多 10 个）：服务端据此识别「已绑定到
@@ -9,10 +9,10 @@
 //   3) confirmed 应答携带 bot_token（凭据）+ ilink_bot_id（机器人账号 id）+ baseurl（该账号
 //      实际 API 入口）+ ilink_user_id（扫码人）
 //
-// 与参照实现的差异（形态使然，非协议差异）：WebUI 轮询是短请求，故本模块在服务端后台
-// 跑长轮询状态机、poll 路由只回当前状态；二维码过期由用户重开任务（不自动换码——
-// 前端渲染的二维码内容在任务期内不变）；配对码二次校验（need_verifycode）WebUI 流程
-// 无输入通道，按可操作失败处理（见 README 待办）。
+// 本模块形态：WebUI 轮询是短请求，因此在服务端后台跑长轮询状态机，poll 路由只回
+// 当前状态；二维码过期后由用户重开任务，不自动换码（前端渲染的二维码内容在任务
+// 期内不变）；配对码二次校验（need_verifycode）当前 WebUI 无输入通道，按可操作
+// 失败处理（见 README 待办）。
 //
 // 安全模型：bot_token 与 qrcode 令牌只在本进程内存；poll 路由只向浏览器回状态，
 // 凭据经宿主中介（core 拦截 completed → verifyCredential → 注册）绝不下发浏览器。

@@ -88,7 +88,7 @@ export function createWeixinConnector(
   // 控制面 NetKit（verifyCredential / 扫码状态机；无实例上下文的注册期调用）
   const controlNet = opts.net ?? createNetKit();
 
-  // 本端已注册 bot 的 token（插入序 = 新旧序）：扫码时作为 local_token_list 上送，
+  // 本端已注册 bot 的 token（按插入顺序）：扫码时作为 local_token_list 上送，
   // 让服务端识别「已绑定到本端」的 bot 并回 binded_redirect
   const knownTokens = new Map<string, string>();
 
@@ -111,9 +111,9 @@ export function createWeixinConnector(
       quota: false,
       proactiveOptIn: false, // iLink：无 opt 事件概念，能对话即能发
     },
-    // 契约 v2：解读权在本插件——core ingest 表驱动按 payload.platform="weixin" 路由到此。
-    // B⁺ T5：信封过 wire schema（safeParse）——形状违规 = 可观测丢弃 + warn
-    //（路由已保证 platform 匹配本插件，schema 失败即本平台载荷损坏，不容错放行）。
+    // 解读权在本插件：core ingest 按 payload.platform="weixin" 路由到此。
+    // 信封先过 wire schema；形状违规时记录 warn 并丢弃。路由已保证 platform
+    // 匹配本插件，因此 schema 失败即本平台载荷损坏，不做容错放行。
     normalize: (botId, payload): NormalizedInbound | null => {
       const p = WeixinInboundPayloadSchema.safeParse(payload);
       if (!p.success) {

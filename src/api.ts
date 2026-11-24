@@ -1,13 +1,12 @@
 // 微信 iLink bot API 客户端（每 bot 一个）：JSON over HTTPS + Bearer ilink_bot_token。
-// B⁺ T4.2：传输机械走 SDK NetKit（HttpClient 统一超时/中止合并/unref 定时器），
-// 应答经本包 wire schema（zod）校验——网络层出来的数据 = 插件声明类型，无盲转型；
-// parseWeixinJson（uint64 无损）保留为传输解码步骤，先解码后校验。测试驱动权
-// 统一收口 FakeNetKit（包内不再自持 overrides.fetch / 假端点管道）。
+// 传输机械走 SDK NetKit（HttpClient 统一超时/中止合并/unref 定时器），应答经本包
+// wire schema（zod）校验。parseWeixinJson 负责 uint64 无损解码，先解码后校验。
+// 测试通过 FakeNetKit 注入，包内不持有 fetch overrides。
 // baseUrl 是生产参数（扫码 confirmed 下发的账号实际入口，IDC 就近），显式入参。
 //
-// 分仓纪律：connector 只做网络（字节进出与机械编解码），消息解读权在本包 parser。
+// connector 只做网络（字节进出与机械编解码），消息解读由本包 parser 承担。
 //
-// 线格式事实（参照实现 2.4.10 src/api/api.ts，2026-11-24 解包核对）：
+// 线格式事实（协议基准 2.4.10）：
 // - 每个请求带 iLink-App-Id / iLink-App-ClientVersion（0x00MMNNPP）；
 //   POST 另带 AuthorizationType: ilink_bot_token + X-WECHAT-UIN（随机 uint32 的十进制再 base64）
 //   + Authorization: Bearer <bot_token> + 请求体 base_info{channel_version, bot_agent}
@@ -215,9 +214,9 @@ function ensureNoTrailingSlash(url: string): string {
 }
 
 /**
- * 应答体解码 + wire 校验（一步）：uint64 无损改写 → JSON.parse（语法坏原样抛
- * SyntaxError，同旧语义）→ schema safeParse；null 载荷按空对象；违规 = 协议
- * 异常（biz 档，可定位字段路径、不含数据值）。
+ * 应答体解码 + wire 校验（一步）：uint64 无损改写 → JSON.parse（语法错误抛出
+ * SyntaxError）→ schema safeParse；null 载荷按空对象；违规归为 biz 档协议异常，
+ * 错误包含字段路径但不包含数据值。
  */
 function unwrap<T>(label: string, raw: string, schema: z.ZodType<T>): T {
   const parsed = schema.safeParse(JSON.parse(quoteWeixinUint64(raw)) ?? {});
@@ -297,7 +296,7 @@ export function createWeixinApi(
       );
     }
     const text = await res.text();
-    // 空应答体按空对象（等价旧 `raw ?? {}` 的 schema 容忍路径）
+    // 空应答体按空对象进入 schema 校验
     return text === "" ? "{}" : text;
   }
 

@@ -1,4 +1,4 @@
-// 微信 parser（契约 v2：解读权在插件）：WeixinMessage → NormalizedMessage + InboundEffect。
+// 微信 parser（解读权在插件）：WeixinMessage → NormalizedMessage + InboundEffect。
 //
 // 映射决策（每条都是平台语义翻译，不是猜测）：
 // - scope 恒 "chat"（caps.scopes=["chat"]；带 group_id 的消息超出当前能力面，不消费）
@@ -42,8 +42,8 @@ export interface WeixinInboundPayload {
   quoteText?: string;
 }
 
-/** 信封 wire schema（B⁺ T5）：plugin.normalize 头部 safeParse 入口——形状违规
- * = 可观测丢弃 + warn（路由已保证 platform 匹配，schema 失败即载荷损坏） */
+/** 信封 wire schema：plugin.normalize 头部 safeParse 入口——形状违规时记录 warn
+ * 并丢弃（路由已保证 platform 匹配，schema 失败即载荷损坏）。 */
 export const WeixinInboundPayloadSchema = z.looseObject({
   platform: z.literal("weixin"),
   message: WeixinMessageSchema,
@@ -269,7 +269,7 @@ function parseQuote(
 /**
  * WeixinMessage → NormalizedMessage。非消费面（机器人回声/群消息/已删除/无法定位）返回 null
  * （容错丢弃，与 QQ / Telegram parser 同纪律）。载荷形状由 plugin.normalize 头部的
- * WeixinInboundPayloadSchema 保证（B⁺ T5）。
+ * WeixinInboundPayloadSchema 保证。
  */
 export function normalizeWeixinMessage(
   botId: string,

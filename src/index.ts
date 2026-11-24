@@ -1,10 +1,9 @@
-// @qsense/connector-weixin —— 微信连接器插件（P4：iLink bot API 长轮询，独立仓形态）。
+// @qsense/connector-weixin —— 微信连接器插件（iLink bot API 长轮询）。
 // 默认导出 = 工厂（宿主 loadModule 注入 {log}）；命名导出供宿主/测试按需引用。
 // 零运行时依赖（Node 20 全局 fetch + node:crypto）；对 SDK 只做类型导入。
 //
-// 协议来源：@tencent-weixin/openclaw-weixin 2.4.10（由安装器
-// @tencent-weixin/openclaw-weixin-cli 的 latest dist-tag 装入的版本）解包核对后自研实现；
-// **不使用参照包本体**，仅作协议说明书（AGENTS.md P4 红线）。
+// 协议依据 @tencent-weixin/openclaw-weixin 2.4.10 解包核对后自研实现；
+// 不使用参照包本体，仅作协议说明书（AGENTS.md 红线）。
 
 import type { ConnectorPluginFactory } from "@qsense/connector-sdk";
 import { createWeixinConnector } from "./plugin";

@@ -1,14 +1,14 @@
 // 微信连接器实例（每 bot 一个）：getupdates 长轮询生命周期 + 状态上报 + 入站图片解密富化 +
 // 原始载荷上行（host.ingest）+ 发送原语（net.*）。
 //
-// B⁺ T4.2：轮询循环迁上 SDK NetKit 的 longPoll 驱动——wx 两处协议语义点的套入形态：
-// - 连败 ≥2 且带旧游标清空重拉 → spec.resetCursor（驱动 policy.maxFailures=2 承担，
-//   至少一次语义由 core 按 msg_id 去重兜底）；
-// - 长轮询挂起到点无消息（timeout）= 正常出口 → spec.fetch 内捕获转空批（驱动
-//   ready 语义承担 announce，不计失败不报 disconnected）；
+// 轮询循环使用 SDK NetKit 的 longPoll 驱动，协议语义收在 spec：
+// - 连败 ≥2 且游标非空时清空重拉 → spec.resetCursor（驱动 policy.maxFailures=2
+//   承担，至少一次语义由 core 按 msg_id 去重兜底）；
+// - 长轮询挂起到点无消息（timeout）是正常出口 → spec.fetch 捕获后转为空批（驱动
+//   ready 语义承担 announce，不计失败、不报 disconnected）；
 // - 业务码 ret/errcode 非零 → fetch 抛 biz 错（-14 fatal 经 isFatal 上抛）。
-// 发送节流/媒体物化/时钟走 ctx.net；CDN 上下行走 ctx.net http——测试驱动权统一
-// 收口 FakeNetKit，包内零 overrides 管道。
+// 发送节流、媒体物化与时钟使用 ctx.net；CDN 上传下载使用 ctx.net.http；测试经
+// FakeNetKit 注入。
 //
 // 断线连续性 = StatePort 持久化的 get_updates_buf 游标（重启凭它续拉）。无被动窗口/
 // 无额度语义（caps.passiveWindow=false / quota=false）：发送只有 proactive 通道
@@ -230,7 +230,7 @@ export function createWeixinInstance(deps: WeixinInstanceDeps): ConnectorInstanc
   // —— 长轮询主循环（驱动承担机械不变量；wx 协议语义收在 spec） ——
 
   async function runLoop(signal: AbortSignal): Promise<void> {
-    // 游标 = JSON 文本（StatePort B⁺ T6 字符串化；旧数据本就是 stringify 产物，兼容）
+    // 游标 = JSON 文本（StatePort 统一以 JSON 文本持久化）
     const savedBuf = parseJsonWith(
       z.string(),
       (await host.state.get(STATE_BUF)) ?? "",
@@ -281,7 +281,7 @@ export function createWeixinInstance(deps: WeixinInstanceDeps): ConnectorInstanc
           saveCursor: async (buf) => {
             await host.state.set(STATE_BUF, JSON.stringify(buf));
           },
-          // wx 语义：连败 ≥ maxFailures 且带旧游标 → 游标可能已失效（重绑/服务端
+          // wx 语义：连败 ≥ maxFailures 且游标非空 → 游标可能已失效（重绑/服务端
           // 重置）→ 清空重拉（至少一次语义由 core 按 msg_id 去重兜底）
           resetCursor: async () => {
             await host.state.delete(STATE_BUF).catch(() => undefined);
@@ -337,8 +337,8 @@ export function createWeixinInstance(deps: WeixinInstanceDeps): ConnectorInstanc
             };
           },
           onItem: async (item) => {
-            // 批次层已过 schema（api 层 GetUpdatesRespSchema）；此处是驱动契约
-            // （items: unknown[]）的兜底窄化——违规告警后跳过，不挡同批
+            // 批次层已过 schema（api 层 GetUpdatesRespSchema）；逐条再次校验，
+            // 防止驱动层在运行时偏离类型契约。违规告警后跳过，不挡同批
             const parsed = WeixinMessageSchema.safeParse(item);
             if (!parsed.success) {
               log.warn("poll item failed wire schema", {

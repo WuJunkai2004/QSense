@@ -1,15 +1,12 @@
-// 微信 iLink bot API 线格式类型（协议基准：@tencent-weixin/openclaw-weixin 2.4.10，
-// 2026-11-24 解包核对；beta 3.0.0-beta-1 的 src/api/types.ts 与端点/请求头零差异）。
+// 微信 iLink bot API 线格式类型（协议基准：@tencent-weixin/openclaw-weixin 2.4.10）。
 //
-// 分仓纪律（AGENTS.md P4 红线）：本包零运行时依赖，**不使用参照包本体**——它只作
-// 协议说明书，协议操作在此自研实现。只声明本项目消费的字段；未知键透传不解读。
-// 参照包由安装器 @tencent-weixin/openclaw-weixin-cli 按 COMPAT_MATRIX 装入
-// （latest → 2.4.10），本文件即对应该版本。
+// 本包零运行时依赖，不使用参照包本体——它只作协议说明书，协议操作在此自研实现。
+// 只声明本项目消费的字段；未知键透传不解读。
 //
-// B⁺ T4.2：应答面 wire schema（zod，looseObject 透传未知键）——api 层出参即校验过的
-// 类型化数据。纪律与 telegram 同：只守结构不守词表（未知 status/枚举宽容接收，
-// 词表判定归调用侧），防协议漂移把轮询卡死在网关。递归形状（ref_msg ↔ message_item）
-// 手写接口做显式标注——schema 是运行时权威，接口仅编译期锚点。
+// 应答面 wire schema 使用 zod（looseObject 透传未知键），api 层出参即校验过的
+// 类型化数据。schema 只守结构不守词表（未知 status/枚举宽容接收，词表判定归
+// 调用侧），防止协议漂移把轮询卡死在网关。递归形状（ref_msg ↔ message_item）
+// 手写接口做显式标注——schema 是运行时权威，接口仅作编译期锚点。
 
 import { z } from "zod";
 
@@ -275,9 +272,9 @@ export interface QrcodeStatusResp {
 }
 
 // ---------------------------------------------------------------------------
-// wire schema（B⁺ T4.2）：与上方接口族一一对应；全部宽松（字段 optional +
-// looseObject 透传），只守结构。递归接口（MessageItem/WeixinMessage）无法由
-// zod 推断，schema 用 z.ZodType<接口> 显式标注。
+// wire schema：与上方接口族一一对应；全部宽松（字段 optional + looseObject
+// 透传），只守结构。递归接口（MessageItem/WeixinMessage）无法由 zod 推断，
+// schema 用 z.ZodType<接口> 显式标注。
 // ---------------------------------------------------------------------------
 
 export const CdnMediaSchema = z.looseObject({
