@@ -13,6 +13,8 @@ const zh = {
     "主动消息触发 bot 级频控（{qpm} 条/分钟，认证等级 {level}）。请等待约 {wait} 秒后重试，勿立即重试。",
   send_rate_limited_relation:
     "对该群的主动消息触发单关系频控（官方限制 20 条/分钟/群）。请等待约 {wait} 秒后重试。",
+  send_scope_unsupported:
+    "发送会话形态不受支持：{scope}（QQ 仅支持 group / chat）。该值来自宿主会话标签，属实现缺陷而非临时故障：请勿重试，并报告维护者。",
   // —— 发送错误官方码 → 可操作文案（官方错误码事实见 AGENTS.md；2026-11-19 自 core i18n 下沉） ——
   send_audit_pending:
     "消息已提交官方，但进入人工审核（官方码 {code}）：服务端已标记 pending_audit，结果将由 MESSAGE_AUDIT 事件回填，请勿重发（重复发送浪费额度）。",
@@ -54,6 +56,8 @@ const en: Record<keyof typeof zh, string> = {
     "Bot-level proactive rate limit hit ({qpm}/min, auth level {level}). Wait about {wait}s before retrying.",
   send_rate_limited_relation:
     "Per-relation proactive rate limit hit for this group (official limit 20/min/group). Wait about {wait}s before retrying.",
+  send_scope_unsupported:
+    "Unsupported send scope: {scope} (QQ supports group / chat only). This value comes from the host session label — an implementation defect, not a transient failure. Do not retry; report to maintainer.",
   send_audit_pending:
     "Message submitted but queued for manual audit (official code {code}): marked pending_audit server-side; result will arrive via MESSAGE_AUDIT event. Do not resend (wastes quota).",
   send_markdown_downgraded:
@@ -89,7 +93,7 @@ const lang: "zh" | "en" = /^zh/i.test(
   ? "zh"
   : "en";
 
-/** 模板插值参数值域（String() 化消费；值具体，非万能字典） */
+/** 模板插值参数值域；渲染时统一 String() 化 */
 export type QqTextParams = Record<string, string | number>;
 
 function interpolate(template: string, params?: QqTextParams): string {

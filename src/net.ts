@@ -1,13 +1,11 @@
 // QQ 协议级发送原语（ConnectorNet 实现）：语义 wire → 官方线格式组装。
-// 自 core/sender 的线格式组装段 + api() 适配段合并迁入（P1 QQ 收口手术，2026-11-15）。
-// 策略（窗口/幂等/门禁/错误码翻译）留在 core——这里只负责"发出去"。
+// 策略（窗口/幂等/门禁/错误码翻译）留在 core，这里只负责发送。
 //
-// 线格式规格（全部真机验证过，勿改）：
+// 线格式规格（真机验证，勿改）：
 // - 被动回复：msg_type 0（文本）/ 2（markdown）/ 7（富媒体），带 msg_id+msg_seq；
-//   quoteMsgId → message_reference {message_id, ignore_get_message_error: true}
-//   （2026-03 v2 autogen 文档收录，真机实测返回 ext_info.ref_idx；ignore_get_message_error
-//    兜底原消息被撤回时仍送达）
-// - 主动消息：msg_type 0 / 7，无 msg_id/msg_seq，message_reference 照常受理（2026-10-26/27 真机）
+//   quoteMsgId → message_reference {message_id, ignore_get_message_error: true}。
+//   ignore_get_message_error 保证原消息被撤回时仍能送达。
+// - 主动消息：msg_type 0 / 7，无 msg_id/msg_seq，message_reference 照常受理。
 // - scope 映射：core 会话形态标签 chat → 官方 API scope "c2c"；group → "group"
 
 import {
@@ -26,9 +24,11 @@ import type {
   ProactiveWire,
   ReplyWire,
   SendReceipt,
+  SessionScope,
   UploadMediaWire,
 } from "@qsense/connector-sdk";
 import { flatLogMeta } from "./logmeta";
+import { tt } from "./texts";
 
 /** 官方消息 API 最小接口（生产=SDK MessageApi/MediaApi 适配；测试=记录调用的 mock） */
 export interface QQSendApi {
@@ -54,9 +54,18 @@ export interface QQSendApi {
   ): Promise<string>;
 }
 
-/** core 会话形态标签 → 官方 API scope（两套词汇在发送边界转换） */
-export function scopeToApi(scope: string): "group" | "c2c" {
-  return scope === "chat" ? "c2c" : "group";
+/** core 会话形态标签 → 官方 API scope（两套词汇在发送边界转换）。
+ *  T7：词表外的值 = 实现缺陷（core 只会下发 group/chat）——显式抛错可观测，
+ *  不再静默回落 "group"（typo 会把单聊消息发进群）。 */
+export function scopeToApi(scope: SessionScope): "group" | "c2c" {
+  switch (scope) {
+    case "group":
+      return "group";
+    case "chat":
+      return "c2c";
+    default:
+      throw new Error(tt("send_scope_unsupported", { scope }));
+  }
 }
 
 /** 引用块（quote=true 时客户端展示引用样式；送达优先于样式） */
@@ -157,7 +166,7 @@ function credsOf(creds: { appid: string; secret: string }): {
   return { appId: creds.appid, clientSecret: creds.secret };
 }
 
-/** BotCreds.credential → QqApp 投影（P3 凭据 JSON 化前的约定键） */
+/** BotCreds.credential → QqApp 投影（凭据形状见 credentialSchema） */
 export function appOfCreds(creds: BotCreds): {
   appid: string;
   secret: string;
