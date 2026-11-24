@@ -1,10 +1,9 @@
 // QQ 开放平台扫码绑定（q.qq.com lite 接口）：手机 QQ 扫码授权后，
 // 本服务凭创建任务时自持的 AES-256 密钥解密拿回 AppSecret——全程无明文过网。
 //
-// 自 core/qrbind.ts 原样迁入（P1 QQ 收口手术，2026-11-15）：协议操作归连接器，
-// 经 login: qr-pair 声明以插件 WebUI 路由暴露给 WebUI。
+// 协议操作归连接器，经 login: qr-pair 声明以插件 WebUI 路由暴露给 WebUI。
 //
-// 流程（2026-11-08 活体验证，参照 AstrBot 同源实现）：
+// 流程（已活体验证）：
 //   1) 本地生成 32 字节 bind_key（base64）→ POST /lite/create_bind_task → task_id
 //   2) 连接页 https://q.qq.com/qqbot/openclaw/connect.html?task_id=… 本地画成二维码，
 //      用户手机 QQ 扫码后在官方页登录并确认绑定（官方校验扫码人管理权限）
@@ -14,8 +13,8 @@
 // 安全模型：lite 接口零鉴权，task_id 谁都可轮——但 AppSecret 用我方 bind_key 端到端加密，
 // 只有持有密钥的一方（本服务）能解。bind_key 不出本进程，浏览器只见 task_id。
 //
-// 风险与回落：这是官方未文档化的 lite 接口，可能无预警变更——WebUI 手动
-// appid+AppSecret 添加路径常驻不删，本模块故障不影响添加功能。
+// 风险与回落：这是官方未文档化的 lite 接口，可能无预警变更。WebUI 的手动
+// appid+AppSecret 添加路径始终可用，本模块故障不影响添加功能。
 
 import { createDecipheriv, randomBytes } from "node:crypto";
 import { z } from "zod";

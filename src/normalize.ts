@@ -1,13 +1,10 @@
-// 事件规范化（QQ parser，P5 契约 v2 下沉，2026-11-17）：官方原始事件 →
-// NormalizedMessage / InboundEffect。原 core src/normalize/index.ts + handler.ts
-// 的解读权整体下沉本包（决策 #8）——core ingest 表驱动按 payload.platform 路由到
-// plugin.normalize，core 对平台零硬编码。历史重演（迁移 v8）经命名导出
-// normalizeQqMessage 复用同一实现。
-// 身份全程 open_id（bot 维度隔离），禁止解析真实QQ号。
-// 2026-11-08 存储重构：text（本条纯文本）/ content（渲染 markdown）分列；顶层引用结构化
-//（quote，落 quote_json）；聊天记录拍平（records，落 message_records）；scope 统一 group|chat。
-// B⁺ T5：事件体过 wire schema（./wire）——防御性 typeof 分支退役，解析失败（data 非对象）
-// 返回 null（容错丢弃语义不变）。
+// 事件规范化：官方原始事件 → NormalizedMessage / InboundEffect。解读权在本插件，
+// core ingest 按 payload.platform 路由到 plugin.normalize，对平台零硬编码。迁移
+// 重演与脚本回放复用命名导出 normalizeQqMessage，保持与线上解析同一实现。
+// 身份全程使用 open_id（bot 维度隔离），禁止解析真实 QQ 号。
+// text（本条纯文本）与 content（渲染 markdown）分列；顶层引用结构化后落 quote_json；
+// 聊天记录拍平后落 message_records；scope 统一为 group|chat。
+// 事件体先经 ./wire schema 解析；data 非对象等解析失败返回 null（容错丢弃）。
 
 import type {
   ArkCard,
@@ -48,7 +45,7 @@ export function parseTimestamp(raw: string | undefined): number | null {
 }
 
 /** mentions → 归一提及：id/user_openid/member_openid 三名容错（id 非空优先，
- * 其余按名取值——空串也算命中，随后整体跳过，与旧实现逐条等价） */
+ * 其余按名取值；命中空串时跳过该项） */
 function parseMentions(list: QqMention[]): NormalizedMention[] {
   const out: NormalizedMention[] = [];
   for (const u of list) {
@@ -75,14 +72,11 @@ function parseAttachments(list: QqAttachment[]): NormalizedAttachment[] {
 }
 
 /**
- * @本bot 权威判定（契约 v2.1，真机 2026-11-19 修订）：官方事件体 mentions[].is_you
- * 就是「@是否本bot」的权威归属，AT 事件与全量事件一致——@本bot 时 true；@普通用户
- * （bot:false）与 @别的bot（bot:true 但 is_you:false）一律 false。任一 is_you=true
- * → true；含 mention 但无一命中 → false；官方未带 mentions → undefined（wait 层
- * mention 过滤对未知+含@ 从宽兜底，不漏叫醒优先）。
- * 旧口径「仅 AT 事件类型盖章」作废：它漏读 is_you，导致全量事件里 @他人 也是
- * atMe=undefined，误触发从宽兜底（真机三情形实证：bot:true/is_you:true、
- * bot:true/is_you:false、bot:false/is_you:false）。
+ * @本bot 权威判定：官方事件体 mentions[].is_you 是「@是否本bot」的权威归属，
+ * AT 事件与全量事件语义一致——@本bot 时为 true；@普通用户（bot:false）与 @别的
+ * bot（bot:true 但 is_you:false）一律为 false。任一 is_you=true → true；含 mention
+ * 但无一命中 → false；官方未带 mentions → undefined（wait 层对未知且含 @ 的情况
+ * 从宽兜底，优先不漏叫醒）。
  */
 function atMeOf(list: QqMention[] | undefined): boolean | undefined {
   if (list === undefined || list.length === 0) return undefined;
@@ -246,7 +240,7 @@ function userOpenidOf(data: QqEventData): string {
  * 群注册表证据规则（自 core handler.ts 原样平移）：
  * - GROUP_MESSAGE_CREATE（全量消息到达）→ 群必然开着全量开关 → fullMsg=true
  * - GROUP_AT_MESSAGE_CREATE（仅@消息）→ 群在册但开关未知 → fullMsg 省略（不改开关）
- * - GROUP_ADD_ROBOT → 新增（开关未确认）；GROUP_MSG_RECEIVE/REJECT → 开/关；GROUP_DEL_ROBOT → 移出
+ * - GROUP_ADD_ROBOT → 入群（开关未确认）；GROUP_MSG_RECEIVE/REJECT → 开/关；GROUP_DEL_ROBOT → 移出
  * - C2C_MSG_RECEIVE/REJECT → 单聊 opt-in/out；MESSAGE_AUDIT_PASS/REJECT → 审核回执
  * 其余事件（MESSAGE_AUDIT / INTERACTION 等）无落地语义 → null。
  */
@@ -317,7 +311,7 @@ export function normalizeQqEnvelope<P extends RawEnvelope>(
     case "MESSAGE_AUDIT_PASS":
     case "MESSAGE_AUDIT_REJECT": {
       // 主动消息人工审核结果（304023/304024 的异步回执）：回填 sends 账本 earliest pending 行。
-      // 官方事件体字段未完全核实（M5 真机观察），容错取 group_openid/user_openid 定位。
+      // 部分官方事件字段尚无完整文档，因此同时尝试 group_openid/user_openid 定位。
       const target = groupOpenidOf(data) || userOpenidOf(data);
       return target === ""
         ? null

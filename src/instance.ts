@@ -1,9 +1,8 @@
-// QQ 连接器实例（每 bot 一个）：官方 WS GatewayConnection 生命周期 + 状态上报 +
-// 原始载荷上行（host.ingest）+ 发送原语（net.*）。
-// 自 core/gateway/index.ts 的 launch() 单 bot 段迁入（P1 QQ 收口手术，2026-11-15）：
-// - 消息级去重上移 core ingest 管线（这里不再去重，只上行）；
-// - 会话持久化改经 StatePort（宿主落 SQLite kv；键兼容迁移见宿主实现）；
-// - s 序号/心跳/RESUME/关闭码语义仍由官方 SDK 协议层权威实现。
+// QQ 连接器实例（每 bot 一个）：官方 WS GatewayConnection 生命周期、状态上报、
+// 原始载荷上行（host.ingest）与发送原语（net.*）。
+// - 消息级去重由 core ingest 管线负责，本实例只上行；
+// - 会话经 StatePort 持久化（宿主落 SQLite kv）；
+// - s 序号、心跳、RESUME 与关闭码语义由官方 SDK 协议层实现。
 
 import {
   GatewayConnection,
@@ -64,7 +63,7 @@ function sessionPort(
     load: () => cached,
     save: (session: PersistedSession): void => {
       cached = session;
-      // StatePort 值 = JSON 文本（B⁺ T6 字符串化；旧数据本就是 stringify 产物，兼容）
+      // StatePort 值 = JSON 文本（读写两侧都经 schema 收口）
       void state.set("gw:session", JSON.stringify(session));
     },
     clear: (): void => {
@@ -163,7 +162,7 @@ export function createQqInstance(deps: QqInstanceDeps): ConnectorInstance {
             if (msg.kind !== "group" && msg.kind !== "c2c") return;
             host.ingest({
               botId: app.appid,
-              // 契约 v2：信封盖 platform 章，core ingest 表驱动路由回本插件 normalize
+              // 信封盖 platform 章，core ingest 按表驱动路由回本插件 normalize
               payload: { platform: "qq", type: msg.rawEventType, data: msg.raw },
               receivedAt: Date.now(),
             });
@@ -195,7 +194,7 @@ export function createQqInstance(deps: QqInstanceDeps): ConnectorInstance {
       return loop;
     },
     stop(): void {
-      // token 后台刷新不停（与旧 supervisor 语义一致：仅进程级 stop 由宿主统一停）
+      // token 后台刷新持续运行；仅进程级 stop 由宿主统一停止
       controller?.abort();
       controller = null;
     },

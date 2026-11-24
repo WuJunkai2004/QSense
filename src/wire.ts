@@ -1,20 +1,18 @@
-// QQ 官方事件线格式 schema（B⁺ T5 parser zod 化）：{type, data} 信封、消息事件体、
-// msg_elements 元素树（0=文本 / 3=ARK 卡片 / 101=并行消息 / 102=聊天记录 / 103=引用）
-// 全部声明化——防御性 typeof 分支由 schema 替代（parse, don't validate）。
+// QQ 官方事件线格式 schema：{type, data} 信封、消息事件体与 msg_elements 元素树
+// （0=文本 / 3=ARK 卡片 / 101=并行消息 / 102=聊天记录 / 103=引用）。
+// 解析采用 schema 先行的方式，边界处完成结构校验与容错。
 //
-// 容错纪律（与旧手写防御逐条等价，官方对元素内字段命名未给全样例）：
-// - 容错字段 S/N/B：类型不符 → 视同缺失（畸形已知键不炸整包，等价旧 typeof 守卫）
-// - looseObject：未知键透传不解读（宽容接收方原则，raw 保真）
-// - 容错数组 tolerantArrayOf：坏元素（null/形状不符）逐项剔除、好元素保留——
-//   旧实现对垃圾元素按 ElementLike 强转处理（null 子项会 TypeError 炸整条），
-//   现按元素级容错剔除，语义更严且不丢同批好数据
-// - 元素类型双名容错（message_type / type）归 elementTypeOf 单点归一，
-//   词表 0/3/101/102/103 判别联合 + 未知值宽容（兜底「有文本抽文本」）
+// 容错纪律（官方未提供元素内字段的完整样例）：
+// - 容错字段 S/N/B：类型不符时视同缺失，畸形已知键不会炸掉整个事件。
+// - looseObject：未知键透传不解读（宽容接收方原则，保留原始数据）。
+// - 容错数组 tolerantArrayOf：坏元素逐项剔除、好元素保留，单条坏数据不影响同批。
+// - 元素类型双名容错（message_type / type）由 elementTypeOf 单点归一；
+//   词表 0/3/101/102/103 组成判别联合，未知值按「有文本则取文本」兜底。
 
 import { z } from "zod";
 import { ArkCardSchema } from "@qsense/connector-sdk";
 
-/** 容错字段：声明即消费面；类型不符 → 视同缺失（旧 typeof 防御的 schema 化等价物） */
+/** 容错字段：声明即消费面；类型不符 → 视同缺失 */
 const S = z.string().optional().catch(undefined);
 const N = z.number().optional().catch(undefined);
 const B = z.boolean().optional().catch(undefined);
@@ -59,7 +57,7 @@ export const QqAuthorSchema = z.looseObject({
 });
 export type QqAuthor = z.infer<typeof QqAuthorSchema>;
 
-/** mentions 数组单项（is_you 是「@是否本bot」权威归属，契约 v2.1） */
+/** mentions 数组单项（is_you 是「@是否本bot」的权威归属） */
 export const QqMentionSchema = z.looseObject({
   id: S,
   user_openid: S,
@@ -71,7 +69,7 @@ export type QqMention = z.infer<typeof QqMentionSchema>;
 
 // ---------------------------------------------------------------------------
 // msg_elements 元素树（递归；接口手写 + z.ZodType 显式标注——zod 推不了递归，
-// schema 是运行时权威，接口仅编译期锚点。字段即旧 ElementLike 全部消费点。）
+// schema 是运行时权威，接口仅作编译期锚点。字段集覆盖全部消费点。）
 // ---------------------------------------------------------------------------
 
 /** 官方元素类型词表；未知值宽容（兜底分支「有文本抽文本」，不静默丢内容） */
@@ -102,7 +100,7 @@ export interface QqElement {
   desc?: string;
   /** 记录子行时间戳（RFC3339） */
   timestamp?: string;
-  // —— 元素自身即媒体 / 记录子行作者的容错字段（旧索引读取声明化） ——
+  // —— 元素自身即媒体 / 记录子行作者的容错字段 ——
   url?: string;
   filename?: string;
   width?: number;
@@ -200,7 +198,7 @@ export const QqMessageEventDataSchema = z.looseObject({
 export type QqMessageEventData = z.infer<typeof QqMessageEventDataSchema>;
 
 /** 事件体公共定位面（信封 data 的声明消费面）：消息/效应事件共用的定位键。
- * S 容错——字段类型不符视同缺失（等价旧 safeParse 失败 → "" 的语义）。 */
+ * S 容错——字段类型不符时视同缺失。 */
 export const QqEventDataSchema = z.looseObject({
   id: S,
   group_openid: S,

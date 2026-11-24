@@ -1,5 +1,5 @@
 // @qsense/connector-qq —— 桶导出。
-// 默认导出 = 插件工厂（P2 声明制：宿主 loadModule(包名) → 工厂(init{log}) → 声明面）。
+// 默认导出 = 插件工厂：宿主 loadModule(包名) → 工厂(init{log}) → 声明面。
 export {
   createQqConnector,
   type QqConnectorOpts,
@@ -48,8 +48,8 @@ export {
   type QrTask,
   QrBindError,
 } from "./qrbind";
-// —— QQ parser（契约 v2 自 core 下沉）：plugin.normalize 入口 + 命名导出供
-//    宿主迁移重演（v8 raw_json 重演）与测试直接引用 ——
+// —— QQ parser：plugin.normalize 入口 + 命名导出供迁移重演（v8 raw_json
+//    重演）与测试直接引用 ——
 export {
   normalizeQqEnvelope,
   normalizeQqMessage,
@@ -58,7 +58,7 @@ export {
 } from "./normalize";
 export { type QqEventData } from "./wire";
 export { decomposeElements } from "./expand";
-// —— 发送错误语义面（契约 v2.2.2）：宿主/测试按需引用 ——
+// —— 发送错误语义面：宿主/测试按需引用 ——
 export {
   extractBizCode,
   isAuditPendingCode,

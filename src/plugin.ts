@@ -1,12 +1,12 @@
 // QQ 连接器插件声明面（ConnectorPlugin）：caps / credentialSchema / login /
 // tools（quota）/ hooks（verifyCredential / proactiveGate / proactiveRecord）/
 // webui（扫码配对 + 额度水位）/ create。
-// P1 QQ 收口手术（2026-11-15）：平台特有语义自 core 收口于此——
-// - verifyCredential = 原 index.ts registry verify（token + 网关地址两级）；
-// - proactiveGate/Record = 原 sender 令牌桶 + 日额度（记账经 StatePort）；
-// - quota 工具 = 原 defs.ts quota 工具（输出形状逐字段保持）；
-// - webui /login/qr/* = 原 ui.ts /qr-bind/* 的协议半（bind_key 内存态迁入），
-//   poll 完成时把凭据交回宿主注册（core 拦截，绝不下发浏览器）。
+// 平台特有语义收口在本插件：
+// - verifyCredential：token + 网关地址两级校验；
+// - proactiveGate/Record：令牌桶 + 日额度，记账经 StatePort；
+// - quota 工具：主动发送额度水位；
+// - webui /login/qr/*：扫码配对协议，poll 完成时把凭据交回宿主注册
+//   （core 拦截，绝不下发浏览器）。
 
 import type {
   ConnectorLogger,
@@ -75,7 +75,7 @@ export interface QqConnectorPlugin extends ConnectorPlugin {
   forget(botId: string): void;
 }
 
-// —— webui 路由返回形状（B⁺ T6：qr-pair 协议形状在 SDK 契约；平台自有路由
+// —— webui 路由返回形状（qr-pair 协议形状由 SDK 契约定义；平台自有路由
 // 返回接口 extends WebuiRouteOut）——
 
 /** GET /quota：主动发送额度水位（平台自有路由形状） */
@@ -116,7 +116,7 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
       quota: true,
       proactiveOptIn: true, // QQ C2C：主动消息需用户同意（C2C_MSG_RECEIVE 置位）
     },
-    // 发送错误语义面（契约 v2.2.2）：官方码判定 + 包内文案，core 委托翻译
+    // 发送错误语义面：官方码判定 + 包内文案，core 委托翻译
     sendError: qqSendError,
     normalize: (botId, payload): NormalizedInbound | null =>
       normalizeQqEnvelope(botId, payload),
@@ -141,7 +141,7 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
         inputSchema: { type: "object", properties: {} },
         argsSchema: z.object({}),
         run: async (_args, ctx) => {
-          const date = new Date().toISOString().slice(0, 10); // 与旧实现一致（UTC 日期查询）
+          const date = new Date().toISOString().slice(0, 10); // UTC 日期查询
           const payload = {
             send_enabled: ctx.config.sendEnabled ?? false,
             auth_level: ctx.config.authLevel ?? "uncertified",
@@ -218,7 +218,7 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
           const botId = typeof raw === "string" ? raw.trim() : "";
           const config = req.configOf(botId);
           const state = req.stateOf(botId);
-          const date = new Date().toISOString().slice(0, 10); // 与旧实现一致（UTC 日期查询）
+          const date = new Date().toISOString().slice(0, 10); // UTC 日期查询
           return {
             bot: botId,
             send_enabled: config.sendEnabled ?? false,
@@ -233,8 +233,8 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
       verifyCredential: async (credential) => {
         // 两级凭据校验：token 接口（appid/secret 正确性）+ 网关地址接口（IP 白名单
         // 11298 等网关入口问题——token 接口不校验白名单，只验 token 会出现
-        // "添加成功但连不上"）。QQ 专属核对提示由本插件自带（P3 起宿主包装只承担
-        // 统一前缀，不感知任何平台语义）。
+        // "添加成功但连不上"）。QQ 专属核对提示由本插件自带；宿主只添加统一前缀，
+        // 不感知任何平台语义。
         try {
           const token = await tokens.getAccessToken({
             appid: credential["appid"] ?? "",

@@ -1,9 +1,8 @@
 // QQ 额度语义（插件自有）：令牌桶（bot 级 + 单关系）、日额度记账、水位快照。
-// 自 core/sender 迁入（P1 QQ 收口手术，2026-11-15）；记账从 repo quota_daily 表
-// 改为 StatePort JSON 计数器（core 表结构空转保留，P3 统一处置）。
+// 记账存于 StatePort 的 JSON 计数器，不依赖宿主的额度表。
 //
-// 官方限制常量：单关系（每群）主动消息 20 条/分钟、1000 条/天；bot 级 qpm 按认证档位
-// （certified=60 / uncertified=30，limits.qpm 显式注入时覆盖——测试用）。
+// 官方限制：单关系（每群）主动消息 20 条/分钟、1000 条/天；bot 级 qpm 按认证档位
+// （certified=60 / uncertified=30，limits.qpm 显式注入时覆盖，供测试使用）。
 
 import type {
   BotConfigSnapshot,
@@ -123,15 +122,15 @@ export interface QuotaSnapshot {
 }
 
 export interface QuotaModule {
-  /** 原始限额配置（qpm=0 表示按认证档位现算；快照按旧形状原样透出） */
+  /** 限额配置（qpm=0 表示按认证档位现算；快照原样透出该配置） */
   readonly limits: QqSendLimits;
   /** bot 级 qpm 预算（certified=60 / uncertified=30；limits.qpm 注入时覆盖） */
   qpmOf(config: BotConfigSnapshot): number;
-  /** 主动发送门禁：日额度 → bot 级令牌桶 → 单关系令牌桶（顺序与旧实现一致） */
+  /** 主动发送门禁：依次检查日额度、bot 级令牌桶、单关系令牌桶 */
   gate(ctx: PluginHookCtx, botId: string, target: string): Promise<ProactiveVerdict>;
   /** 主动发送受理成功（sent/pending_audit）后记账 +1（core 会 await，保证先记后查一致） */
   record(ctx: PluginHookCtx, botId: string, target: string): Promise<void>;
-  /** 水位快照（quota 工具 / WebUI /quota 共用；形状与旧 Sender.snapshot 一致） */
+  /** 水位快照（quota 工具与 WebUI /quota 共用） */
   snapshot(
     botId: string,
     config: BotConfigSnapshot,
@@ -216,7 +215,7 @@ export function createQuota(limitsOverride?: Partial<QqSendLimits>): QuotaModule
       return { ok: true };
     },
     record(ctx, _botId, target) {
-      // 记账（受理成功含 pending_audit，与旧 incrQuotaDaily 时机一致）；core await
+      // 受理成功（含 pending_audit）后记账；core 会 await
       return incrDaily(ctx.host.state, beijingDate(), target);
     },
     async snapshot(botId, config, state) {

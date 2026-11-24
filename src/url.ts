@@ -1,6 +1,6 @@
 // GET /gateway 取 WebSocket 接入点（官方出站 wss 地址，无需公网IP/域名/TLS）。
-// B⁺ T4.3：传输走 NetKit（HttpClient），应答 schema 参数化——盲转型清零；
-// http 由调用方注入（实例=ctx.net；测试=FakeNetKit 脚本化网关地址）。
+// 传输走 NetKit（HttpClient），应答由 schema 解析；http 由调用方注入
+// （实例=ctx.net；测试=FakeNetKit 脚本化网关地址）。
 
 import { z } from "zod";
 import type { HttpClient, HttpResponse } from "@qsense/connector-sdk";
