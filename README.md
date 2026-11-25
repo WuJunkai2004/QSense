@@ -120,11 +120,11 @@ admin token 登录。功能：多机器人管理（运行时添加/移除、多�
 
 ```bash
 npm run build   # tsc --noEmit + esbuild 四构建（宿主 + 三个 connector dist）
-npm test        # 293 用例全量（零真实网络依赖），改完必跑
+npm test        # 292 用例全量（主仓 + 连接器包 test/ 聚合，零真实网络依赖），改完必跑
 npm start       # 起服务（读 config.toml，自动连官方网关）
 ```
 
-连接器包是 submodule（`packages/connector-qq|telegram|weixin` → `connector/qq|tg|wx` 分支），`ui/` 同理；clone 后先 `git submodule update --init --recursive` 再 `npm install`。连接器测试统一用 FakeNetKit 注入假端点（`packages/connector-sdk/src/net-fake.ts`），包内无测试专用 fetch 缝；改连接器源码后必须先 `npm run build` 再跑测试（包名导入解析到 dist）。包改动在子模块内提交并推对应分支，主仓只 `git add packages/connector-*` 推进指针。
+连接器包是 submodule（`packages/connector-qq|telegram|weixin` → `connector/qq|tg|wx` 分支），`ui/` 同理；clone 后先 `git submodule update --init --recursive` 再 `npm install`。连接器测试统一用 FakeNetKit 注入假端点（`packages/connector-sdk/src/net-fake.ts`），插件自身测试在各包 `test/`（可 `npm test --workspace packages/connector-xx` 独立跑），宿主集成测试留在 `test/`；共享测试工具是 `@qsense/connector-testkit` 与 `test/helpers/`。包内测试直接测源码，宿主测试仍解析到 dist——改连接器源码后必须先 `npm run build`。包改动在子模块内提交并推对应分支，主仓只 `git add packages/connector-*` 推进指针。
 
 目录速览：
 
@@ -132,11 +132,12 @@ npm start       # 起服务（读 config.toml，自动连官方网关）
 | ------------------------------ | ---------------------------------------------------- |
 | `src/`                         | core：MCP / 存储 / 发送编排 / WebUI 后端（平台中立） |
 | `packages/connector-sdk/`      | 三面契约 + 加载闸门 + conformance harness            |
+| `packages/connector-testkit/`  | 连接器测试核心（内存宿主 + 契约断言，仅测试依赖）    |
 | `packages/connector-qq/`       | QQ 连接器插件（submodule → connector/qq；WS 网关 / 线格式 / 额度 / 扫码配对） |
 | `packages/connector-telegram/` | Telegram 连接器插件（submodule → connector/tg；长轮询） |
 | `packages/connector-weixin/`   | 微信连接器插件（submodule → connector/wx；iLink 长轮询 / 扫码配对 / CDN 加密媒体；实验性） |
 | `ui/`                          | WebUI 前端（submodule，webui 分支）                  |
-| `test/`                        | 全量测试                                             |
+| `test/`                        | 宿主集成测试（连接器包内测试见各包 `test/`）        |
 | `scripts/`                     | 运维 / 迁移演练 / 单工具调试脚本                     |
 
 架构决策、官方 API 事实、开发约束与踩坑清单见 **AGENTS.md**（面向智能体与接续开发的唯一文档）。

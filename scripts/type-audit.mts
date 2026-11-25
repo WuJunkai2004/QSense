@@ -12,14 +12,18 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-/** 扫描根：core 源码 + 测试 + 四个包源码（不含 dist / scripts / node_modules） */
+/** 扫描根：core 源码 + 宿主测试 + 四个包源码与包内测试（不含 dist / scripts / node_modules） */
 const ROOTS = [
   "src",
   "test",
   "packages/connector-sdk/src",
+  "packages/connector-testkit/src",
   "packages/connector-qq/src",
+  "packages/connector-qq/test",
   "packages/connector-telegram/src",
+  "packages/connector-telegram/test",
   "packages/connector-weixin/src",
+  "packages/connector-weixin/test",
 ] as const;
 
 interface Hit {

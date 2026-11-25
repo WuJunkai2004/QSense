@@ -8,7 +8,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 - **多平台解耦已完成**：P0 契约 SDK → P1 QQ 收口 → P2 分仓声明制 → P3 存储中立化（迁移 v12）→ P3.5 Telegram 试金石（真机双平台闭环）→ P5 契约 v2（parser 下沉插件、ingest 表驱动）+ 配置 toml 化（迁移 v13，env/`.env` 全面退役）。
 - **P4 微信 connector 已落地并真机验收（实验性；2026-11-24 收发段全通）**：`packages/connector-weixin`——iLink bot API 长轮询 + 扫码配对 + CDN 加密媒体，零运行时依赖，协议参照 `@tencent-weixin/openclaw-weixin` 2.4.10 解包自研（不用包本体）。配对握手、收发主链路、媒体双链路（入站解密内联 / 出站 CDN 直传）、发送路由 caps 收口均已实测通过。见「分仓拓扑」与「微信 iLink 协议关键事实」。
 - **B⁺ T6 类型系统改造完成（2026-11-25）**：零 unknown / 零万能字典 / 零 object（audit 三类恒 0），控制反转落地（SDK 工厂闭包 + JSON 文本跨界），SDK_VERSION 2.4.0；设计权威见 `types.md`，纪律见下文「类型系统纪律」。
-- 测试基线 **293/293**（`npm test`，零真实网络依赖）。改完必跑。
+- 测试基线 **292/292**（`npm test` = 主仓 + 三个连接器包 test/ 聚合，零真实网络依赖）。改完必跑。
 
 ## 硬约束（违反即返工）
 
@@ -68,16 +68,17 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 
 ## 分仓拓扑 / `packages/`
 
-- `packages/connector-sdk`：三面契约（connector/hooks/tools+webui + normalize）+ 闸门（validatePlugin/sdkRange，normalize 必备）+ ToolRouter + conformance harness（normalize-shape 形状断言，connector 仓 CI 须给 normalizeSample）。**宿主自有**，随宿主 bundle 打包，不出包不 external。`NormalizedMessage`/`InboundEffect` 类型族权威在此（`src/message.ts`）。
+- `packages/connector-sdk`：三面契约（connector/hooks/tools+webui + normalize）+ 闸门（validatePlugin/sdkRange，normalize 必备）+ ToolRouter + conformance harness（normalize-shape 形状断言，connector 仓 CI 须给 normalizeSample）。**宿主自有**，随宿主 bundle 打包，不出包不 external。`NormalizedMessage`/`InboundEffect` 类型族权威在此（`src/message.ts`）。包版本 2.4.0 = `SDK_VERSION`。
+- `packages/connector-testkit`：**纯测试依赖**（devDependency/workspace 链接），只承载 SDK 级测试支持（`createTestHost` 内存宿主 + 契约断言再导出），不承载 DB/Repo/Sender/fastify 宿主台架，也不含平台线格式 fixture。生产源码零 import；连接器 dist 零该包内容。宿主集成台架在 `test/helpers/`（`db.ts` 临时库/迁移/Repo + `fixtures.ts` 消息种子），两处不混用。
 - `packages/connector-qq`（sdkRange ^2.x；**2026-11-25 起为 submodule**：gitlink → 本仓库 `connector/qq` 分支（根=包目录），`.gitmodules` url=QSense.git；clone 需 `git submodule update --init --recursive`）：
   - root deps 以 `file:packages/connector-qq` 声明（npm workspaces 符号链接进 node_modules）；esbuild external，独立 dist 由 build.mjs 第二构建产出（`exports.default → dist/index.js`，**`npm start` 前必须先 `npm run build`**）。
   - **默认导出 = 工厂** `(init?: {log}) => ConnectorPlugin`；命名导出（createQrBindTask/dailyCountOf/QrBindError/normalizeQqEnvelope/normalizeQqMessage 等）供宿主/测试按需引用——迁移 v8 raw_json 历史重演经 `normalizeQqMessage` 复用。
   - **B⁺ T4.3 起**：`/gateway` 与扫码 lite 走 NetKit schema 参数化（`fetchGatewayUrl(http,…)`/`createQrBindTask(http)`）；`QqOverrides` 只剩官方 SDK 边界缝（getAccessToken/clearTokenCache/reconnect/apiFor——SDK 内部自管网络，注明理由保留）；旧 getGatewayUrl/qrBind fetch 注入已删，测试改经插件 `opts.net`（FakeNetKit 脚本化 /gateway 应答与 lite 上游）。
-  - QQ parser 在包内（`src/normalize.ts` + `src/expand.ts`；B⁺ T5 起事件线格式 schema 在 `src/wire.ts`——元素判别联合 0/3/101/102/103 + 容错字段/容错数组，防御 typeof 已退役）；额度记账走 StatePort 计数器 `qq:quota:{date}`（北京时间自然日）；包内文案自包含（`src/texts.ts`）。
-  - 包内文件：plugin.ts 声明面 / instance.ts 每 bot 网络实例 / net.ts 线格式（wire→msg_type 0/2/7 + message_reference + file_info）/ quota.ts 令牌桶+日额度 / qrbind.ts 扫码绑定 / token.ts·url.ts·intents.ts / errors.ts 发送错误语义 / texts.ts。
-  - 协议事实（线格式/官方限制）改动必须先核对本文「QQ 官方 API 关键事实」与 `test/connector-qq-net.test.ts` 规格（真机验证形态，勿改断言）。
-- `packages/connector-telegram`（sdkRange ^2.x；**submodule → `connector/tg` 分支**，根=包目录；零运行时依赖）：getUpdates 长轮询 + StatePort 持久化 poll offset（断线补拉）+ 发送 1.2s 节流；parser 在包内（`src/parser.ts`）；摄取时顺带富化图片缩略图 data: URL。**B⁺ T4.1 起传输机械走 SDK NetKit**（longPoll 驱动/throttle/materialize/魔数嗅探/时钟），wire 类型 zod 化（轮询路径只守结构不守词表；信封保真手解——错误文案锚点在 description）；测试驱动 = FakeNetKit（`opts.net` 控制面 + `ctx.net` 数据面），包内零 overrides；getMe 身份内聚在 plugin（create 时 fire-and-forget），instance 不感知身份。
-- `packages/connector-weixin`（P4，实验性；**submodule → `connector/wx` 分支**，根=包目录；零运行时依赖，**不用 openclaw-weixin 包本体**——只作协议说明书自研）：iLink bot API——扫码配对（服务端后台状态机 + `login: qr-pair` 路由）+ getupdates 长轮询（StatePort 持久化 `poll:buf` 游标 / `ctx-tokens` 会话令牌 / `quote-cache` 引用缓存）+ sendmessage 发送（配文与媒体分两条、同 run_id）+ CDN AES-128-ECB 加密媒体；入站图片摄取期解密内联（中图 ≤2MB，否则缩略图）。caps：仅 chat / 无被动窗口 / 无额度 / 无撤回；文本上限 4000 码点。协议基准常量 `ILINK_CHANNEL_VERSION`=2.4.10（勿随包版本漂移）。独立 dist 由 build.mjs 第四构建产出；core 不静态 import 它（不在 esbuild external），经 config.toml 声明 loadModule 动态加载。协议速查、设计决策、风险声明与待真机验证清单在包内 `README.md`。
+  - QQ parser 在包内（`src/inbound/normalize.ts` + `src/inbound/expand.ts`；B⁺ T5 起事件线格式 schema 在 `src/protocol/wire.ts`——元素判别联合 0/3/101/102/103 + 容错字段/容错数组，防御 typeof 已退役）；额度记账走 StatePort 计数器 `qq:quota:{date}`（北京时间自然日）；包内文案自包含（`src/texts.ts`）。
+  - 包内文件（R1.2 职责分组）：plugin.ts 声明面 / instance.ts 每 bot 网络实例 / **protocol/**（wire 线格式、intents、logmeta）/ **inbound/**（normalize、expand）/ **transport/**（net 线格式 wire→msg_type 0/2/7 + message_reference + file_info、token、url）/ **login/**（qrbind 扫码绑定）/ quota.ts 令牌桶+日额度 / errors.ts 发送错误语义 / texts.ts。
+  - 协议事实（线格式/官方限制）改动必须先核对本文「QQ 官方 API 关键事实」与包内 `test/net.test.ts` 规格（真机验证形态，勿改断言）。
+- `packages/connector-telegram`（sdkRange ^2.x；**submodule → `connector/tg` 分支**，根=包目录；零运行时依赖）：getUpdates 长轮询 + StatePort 持久化 poll offset（断线补拉）+ 发送 1.2s 节流；parser 在包内（`src/inbound/parser.ts`，API 客户端 `src/transport/api.ts`）；摄取时顺带富化图片缩略图 data: URL。**B⁺ T4.1 起传输机械走 SDK NetKit**（longPoll 驱动/throttle/materialize/魔数嗅探/时钟），wire 类型 zod 化（轮询路径只守结构不守词表；信封保真手解——错误文案锚点在 description）；测试驱动 = FakeNetKit（`opts.net` 控制面 + `ctx.net` 数据面），包内零 overrides；getMe 身份内聚在 plugin（create 时 fire-and-forget），instance 不感知身份。
+- `packages/connector-weixin`（P4，实验性；**submodule → `connector/wx` 分支**，根=包目录；零运行时依赖，**不用 openclaw-weixin 包本体**——只作协议说明书自研）：iLink bot API——扫码配对（服务端后台状态机 + `login: qr-pair` 路由）+ getupdates 长轮询（StatePort 持久化 `poll:buf` 游标 / `ctx-tokens` 会话令牌 / `quote-cache` 引用缓存）+ sendmessage 发送（配文与媒体分两条、同 run_id）+ CDN AES-128-ECB 加密媒体；入站图片摄取期解密内联（中图 ≤2MB，否则缩略图）。caps：仅 chat / 无被动窗口 / 无额度 / 无撤回；文本上限 4000 码点。包内文件按 R1.2 分组：**protocol/**（types/wire/aes）/ **transport/**（api/cdn）/ **inbound/**（parser/enrich/quote）/ **login/**（qrlogin）+ plugin/instance/errors/texts。协议基准常量 `ILINK_CHANNEL_VERSION`=2.4.10（勿随包版本漂移）。独立 dist 由 build.mjs 第四构建产出；core 不静态 import 它（不在 esbuild external），经 config.toml 声明 loadModule 动态加载。协议速查、设计决策、风险声明与待真机验证清单在包内 `README.md`。
 - **新增一个平台 connector 的完整清单（契约 v2 终态，core 零改动）**：建独立分支 `connector/<平台>`（根=包目录）→ submodule 挂 `packages/connector-<平台>`（url=QSense.git，branch=connector/<平台>）→ 默认导出工厂 + 声明面，**必须实现 normalize** → `config.toml` 加一节 `[connectors.<平台>]`（package 必填；npm/github 来源显式安装）→ harness 验收进场。P4 微信进场的实际账本：协议面 core 零改动成立；只为「多平台并存的产品面」做了三处**平台中立**泛化——`ui.ts` mapError 按鸭子类型识别连接器自带错误的状态（连接器对 SDK 只能类型导入，`instanceof ConnectorError` 跨包不成立，否则可操作文案会被通用 500 文案吞掉）、`POST /ui/api/bots` 按平台 credentialSchema 取凭据（缺省平台 qq）、`defs.ts` 工具输出不回显内联 data:URL 的 base64 载荷（库列不动）。
 - 协同纪律（对齐 ui worktree 工作法）：连接器包改动在**其分支**提交（`packages/connector-qq` 等目录是 submodule，主仓只推进 gitlink：`git add packages/connector-qq` 单独提交）；sdkRange 兼容声明 + 加载时校验 + config.toml range 钉版是三方锁版机制；插件升级先过 harness 再进宿主。
 
@@ -117,7 +118,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 - s 序号/心跳/RESUME/关闭码语义由官方 SDK `@tencent-connect/qqbot-nodejs` 协议层权威实现；本项目层负责消息级 id 去重、token 生命周期、会话持久化、状态告警。
 - better-sqlite3 语句类型必须显式 `Database.Statement<[...参数元组]>`；热路径语句构造器缓存（构造器 prepare，禁 inline 反复 prepare）。
 - tsconfig 开着 `noUnusedLocals`/`noUnusedParameters`——死导入/死参数编译期即报。
-- `packages/connector-telegram` 与 `connector-weixin` 不在 tsconfig `include`/`paths`（与 qq 不同）：类型检查经测试里的包名导入进入；运行时包名解析到 **dist**——改了这两个包的源码必须先 `npm run build` 再跑测试，否则测的是旧产物。根 package.json 对后加入的 workspace 成员记为 `"^0.1.0"` + lock `link:true`（非 `file:` 形式，机制等价：符号链接进 node_modules）。
+- `packages/connector-telegram` 与 `connector-weixin` 的 `src`/`test` 已并入根 tsconfig `include`（`packages/*/src|test`），每个包另有独立 `tsconfig.json`（`extends` 根配置）供包内 `npm run typecheck`。运行时包名解析到 **dist**——改了连接器源码必须先 `npm run build` 再跑宿主测试，否则测的是旧产物；包内测试改用相对 `../src/index` 直接测源码。
 - 存储更好-sqlite3（同步API，单进程）；FTS5 用 trigram（中文检索），<3 字符查询降级 LIKE。
 - 代码风格：全局引擎单例、显式 validate 函数、中文 i18n 文案表（`src/i18n.ts`）、错误消息可操作。所有文件 UTF-8；注释与文档用中文。
 
@@ -136,7 +137,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
   平台 wire 形状（QQ/TG/WX）永不进 core 签名。库输出的弱类型（`JSON.parse` any / SDK 的
   `[x:string]: unknown`）在调用点立即过 schema 或在 proxy 点只做 `JSON.stringify`。
 - **库类型不抄进我们的签名**：用 `Parameters<>` / `z.infer` / `z.input<>` 提取（例：
-  qq/logmeta.ts 提取官方 logger meta、mcp.ts `Parameters<handleRequest>[2]`、
+  qq/protocol/logmeta.ts 提取官方 logger meta、mcp.ts `Parameters<handleRequest>[2]`、
   `Parameters<typeof fetch>[0]`）。
 - **错误边界**：显式参数收 `Error`，catch 点 `e instanceof Error ? e : new Error(String(e))`
   窄化后传入；鸭子类型（跨包 ConnectorError）用 `in` 运行时窄化取 status，不写 `as`。
@@ -147,6 +148,8 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 ## 测试与验收
 
 - 每个功能必须有可重复的自动化验证（mock ws网关单测、resume补发、MCP/发送器/UI API 集成测试），不依赖真实QQ消息。真实联调只在用户可控的测试群（可开全量消息权限）。
+- **测试归属（R2.1）**：只依赖「插件自身 + SDK」的测试进连接器包 `test/`（`npm test` 包内可独立跑）；依赖宿主 `src/`（DB/ingest/sender/server/runtime）的集成测试留主仓 `test/`；混合测试按此边界拆分。根 `npm test` 用 glob 聚合 `test/**` + `packages/*/test/**`。
+- **共享台架（R2.2）**：连接器侧用 `@qsense/connector-testkit`（内存宿主/契约断言，devDependency，生产源码零 import）；宿主侧用 `test/helpers/db.ts`（`makeTestDb`）与 `test/helpers/fixtures.ts`（`saveTestMessage`）。行为权威层唯一：Sender 路由/门禁在 `sender.test.ts`，平台测试只断言平台差异与 caps 声明值。
 - **连接器测试驱动统一 = FakeNetKit**（`packages/connector-sdk/src/net-fake.ts`）：插件级 `opts.net` 管控制面、实例级 `ctx.net` 管数据面，脚本化 HTTP 应答 / longPoll 条目 / 时钟；包内零 overrides（QQ 官方 SDK 的 4 个边界缝除外，见分仓拓扑）。改 tg/wx/qq 源码后先 `npm run build` 再测（包名导入解析到 dist）。
 - **conformance harness**（`packages/connector-sdk/src/harness.ts`）检查项 = 声明面形状（id/sdkRange/caps/tools/webui）+ 必备 `normalize` + 提供的 `normalizeSample` 产出须过 `UnifiedMessageSchema`（契约 v2 起）；新增平台必须过 harness 才进场。
 - **加/删 MCP 工具必须同步**：`test/mcp.test.ts` 的 listTools 名单断言（已多次因工具数断言过期翻车）+ README 工具面清单。
@@ -156,7 +159,8 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 
 ```bash
 npm run build      # tsc --noEmit + esbuild 四构建（改代码后先跑这个）
-npm test           # 293 用例全量
+npm test           # 292 用例全量（主仓 + 三个连接器包 test/ 聚合）
+npm test --workspace packages/connector-weixin   # 单包独立测试（qq/tg/wx 同）
 node scripts/type-audit.mts   # 类型审计：any/unknown/万能字典/object/as 五类计数（前三类目标恒 0）
 npm start          # 起服务（读 config.toml，自动连官方 WS 网关；默认 127.0.0.1:8787）
 npm run dev        # build + node --watch
