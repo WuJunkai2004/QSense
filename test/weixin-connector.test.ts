@@ -769,7 +769,7 @@ test("Sender caps 路由：passiveWindow=false 恒主动通道（新鲜入站消
     assert.equal(r.channel, "proactive");
     assert.equal(r.status, "sent");
     assert.equal(r.provider_msg_id, "9002");
-    // 自发消息本地补记（direction=1，作者标 yourself）
+    // 自发消息本地补记（direction=1，读取层标 author.self）
     const outgoing = repo.getMessageByMsgId(BOT, "chat", USER, "9002");
     assert.ok(outgoing);
     assert.equal(Number(outgoing.direction), 1);

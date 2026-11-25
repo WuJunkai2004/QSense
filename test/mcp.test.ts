@@ -268,7 +268,7 @@ interface QuoteJson {
 interface MsgJson {
   msg_id: string;
   ts: string | null;
-  author: { id: string | null; name: string | null; role: string | null };
+  author: { id: string | null; name: string | null; self?: boolean };
   content: string | null;
   quote_msg?: QuoteJson;
   records_count?: number;
@@ -1132,7 +1132,7 @@ test("M3-6b 内联 data:URL 附件：工具输出不回显 base64 载荷（带�
   }
 });
 
-test("M3-7 自己发的消息（direction=1 补记）author.role=yourself，防模型接自己的话", async () => {
+test("M3-7 自己发的消息（direction=1 补记）author.self=true，防模型接自己的话", async () => {
   const fx = await setupServer();
   let client: Client | null = null;
   try {
@@ -1173,12 +1173,13 @@ test("M3-7 自己发的消息（direction=1 补记）author.role=yourself，防�
     });
     const msgs = res.messages as Array<{
       msg_id: string;
-      author: { role: string | null };
+      author: { self?: boolean };
     }>;
     const self = msgs.find((m) => m.msg_id === "M_SELF")!;
     const human = msgs.find((m) => m.msg_id === "M_HUMAN")!;
-    assert.equal(self.author.role, "yourself", "自己的消息标 yourself");
-    assert.equal(human.author.role, "member", "群友消息不受影响");
+    assert.equal(self.author.self, true, "自己的消息标 self");
+    assert.equal(human.author.self, undefined, "群友消息不带 self（也不带群身份）");
+    assert.ok(!("role" in human.author), "群身份不进消息流（要查走 get_info 名册）");
   } finally {
     try {
       await client?.close();

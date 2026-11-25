@@ -795,7 +795,7 @@ export class Sender {
 
   /**
    * 发送成功后本地补记（官方不回推 bot 自发消息）：进缓存供读取层连续性与
-   * yourself 标注。author_name 取 bots 表备注名（与 WebUI 补记同源）。
+   * author.self 标注。author_name 取 bots 表备注名（与 WebUI 补记同源）。
    * 落库失败不影响发送结果（消息已出账，只记日志）。
    */
   private recordOutgoing(

@@ -58,11 +58,13 @@ export class ToolError extends Error {}
 
 // —— 工具输出形状（整体 JSON.stringify 进 MCP text 块；字段集逐工具异构）——
 
-/** 消息条目输出（get_new/browse/search 共用；无会话回显——id 是 agent 刚传的参数） */
+/** 消息条目输出（get_new/browse/search 共用；无会话回显——id 是 agent 刚传的参数）。
+ *  author 只给 id/name 与 self：群身份（owner/admin/member）不进消息流——它是「某人在某群」
+ *  的属性，同一人在不同群各不相同，逐条携带会让模型建出串味的用户画像（要用走 get_info 名册）。 */
 interface MessageOut {
   msg_id: string;
   ts: string | null;
-  author: { id: string | null; name: string | null; role: string | null };
+  author: { id: string | null; name: string | null; self?: true };
   content: string | null;
   quote_msg?: {
     id: string | null;
@@ -383,7 +385,7 @@ function sendResultForModel(
 // —— 行 → 输出形状：无任何会话回显（id 是 agent 刚传的参数，不再 echo）；
 // 引用命中缓存时以 quote_msg 结构化字段呈现（content 只留本条正文，防被引原文混入）；
 // 不含 raw_json/elements_json（content 已含展开文本）；bot 自发消息落库 direction=1（官方不回推，
-// 发送侧本地补记），读取层据此标 author.role="yourself" ——
+// 发送侧本地补记），读取层据此标 author.self=true（防模型接自己的话）——
 
 function msgOut(repo: Repo, botId: string, row: MsgRow): MessageOut {
   // author.name 一律取 users 表当前昵称（改名后历史消息同步展示新名）；行内快照兜底
@@ -397,10 +399,11 @@ function msgOut(repo: Repo, botId: string, row: MsgRow): MessageOut {
     author: {
       id: row.author_openid,
       name: authorName,
-      role: Number(row.direction) === 1 ? "yourself" : row.author_role,
     },
     content: row.content,
   };
+  // 自己说的话（direction=1 补记）：只加 self 标记，不携带群身份
+  if (Number(row.direction) === 1) out.author.self = true;
   const quote = repo.quoteOf(row);
   if (quote !== null) {
     out.quote_msg = {

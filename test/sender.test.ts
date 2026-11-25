@@ -262,7 +262,7 @@ test("M4-13 发送成功后本地补记：messages 表出现 direction=1 的自�
       r.provider_msg_id!,
     );
     assert.ok(row !== null, "自发消息应补记进缓存");
-    assert.equal(Number(row.direction), 1, "direction=1 供读取层标 yourself");
+    assert.equal(Number(row.direction), 1, "direction=1 供读取层标 author.self");
     assert.equal(row.content, "你好呀");
     assert.equal(row.author_name, "t", "author_name 取 bots 表备注名");
   } finally {

@@ -16,7 +16,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 2. **交付形态必须是 MCP Server**（Streamable HTTP + Bearer），常驻服务；不是 OpenCode 插件，不是 CLI。
 3. 事件接入**固定使用官方 WebSocket Gateway**（QQ，出站长连接，无需公网IP/域名/TLS；Resume 自动补发断线遗漏事件），**不使用 webhook 通道**；Telegram 用 getUpdates 长轮询；微信用 getupdates 长轮询（`get_updates_buf` 游标经 StatePort 持久化，断线续拉）。接入器与 MCP 同进程。
 4. 写操作（send/send_media/recall，request_upload 上传协商同门禁）**默认关闭**：总开关在 kv `settings:runtime`，群白名单在 bots 表 `allow_groups`，经 WebUI 设置页管理、即时落库生效；写工具必须硬拒绝未授权请求。sendAuto 群聊自动把 `<@openid>` 翻译为出站格式 `<qqbot-at-user id="…"/>` 并升级 markdown（msg_type=2）——仅命中 members 名册的 openid 才替换；`<@everyone>` 不自动翻译（需管理员+每日 1 次）。
-5. **工具面 = 基座恒定 13 + 本平台声明扩展**（QQ=+1 `quota`）。基座名单见 `src/tools/defs.ts`；平台扩展工具由连接器插件声明，per-session ToolRouter 按 `bots.platform` 聚合——每个 bot 只含自己平台的扩展（Telegram / 微信 bot=13 无 quota，QQ bot=14）；跨平台调用报归属文案。`POST /register`、`POST /wait`、`GET /docs` 是 HTTP 管理/唤醒/文档面，**不是 MCP 工具**（不进 listTools 断言）。整群删除只在 WebUI（`DELETE /ui/api/groups/:openid`，防消息注入诱导 agent 删数据）；注册是管理面操作，**不要**把删除或注册以任何理由加回工具面。
+5. **工具面 = 基座恒定 12 + 本平台声明扩展**（QQ=+1 `quota`）。基座名单见 `src/tools/defs.ts`；平台扩展工具由连接器插件声明，per-session ToolRouter 按 `bots.platform` 聚合——每个 bot 只含自己平台的扩展（Telegram / 微信 bot=12 无 quota，QQ bot=13）；跨平台调用报归属文案。`POST /register`、`POST /wait`、`GET /docs` 是 HTTP 管理/唤醒/文档面，**不是 MCP 工具**（不进 listTools 断言）。整群删除只在 WebUI（`DELETE /ui/api/groups/:openid`，防消息注入诱导 agent 删数据）；注册是管理面操作，**不要**把删除或注册以任何理由加回工具面。
 6. 用户身份只有 open_id（bot 维度隔离，不可逆），**禁止**尝试获取/存储真实QQ号 / 微信号（微信侧只有 iLink 用户 id）；所有缓存表主键含 `bot_id`。
 
 ## 架构速览
@@ -31,7 +31,8 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
   - msg_seq 幂等：先 INSERT `sends(status=reserved, payload_hash)`，成功置 sent；同 `reply_msg_id+msg_seq` 重放返回首次结果。
   - 媒体发送 `sendMediaAuto`：官方约束一条消息仅一个 media 对象；`media` 收 `asset:<id>`（推荐）/ http(s) URL / data: base64 小图兜底，**不收本地路径**；上传失败不消耗通道额度。
   - `request_upload` 控制面/数据面分离：一次性 PUT 票据（HMAC 密钥=agent_token，15 分钟时效，落盘即作废），执行环境直传资产区（魔数嗅探把关）——字节全程不进模型上下文。
-  - bot 自发消息官方不回推 → 发送成功后本地补记（direction=1），读取层标 `author.role=yourself`。
+  - bot 自发消息官方不回推 → 发送成功后本地补记（direction=1），读取层标 `author.self=true`（防模型接自己的话）。
+  - **群身份不进消息流**：官方 `author.member_role`（owner/admin/member）仍入库（`messages.author_role` / `members.member_role`，WebUI 与 `get_info` 名册用），但 MCP 消息输出的 `author` 只给 `{id,name,self?}`——群身份是「某人在某群」的属性，逐条携带会让模型在不同群之间串味（同一人 A 群群主、B 群管理员），且给消息注入提供虚假授权暗示；要查某群角色走 `get_info`（作用域显式）。
   - 发送错误语义：**先问插件**（connector-qq `qqSendError`：官方码→可操作文案 + 审核 pending + markdown 降级判定），core i18n 只留平台无关兜底。
   - MESSAGE_AUDIT 回填是启发式（定位最早 pending 行）——出现 304023/304024 审核场景时校准。
 - **存储权威 = `src/store/migrations.ts`**（只追加 version N，现到 **v13**；v8 起支持 JS 步骤 `run`，数据重演与 DDL 同事务；同步 `test/store.test.ts` 版本断言）。表清单：
@@ -204,7 +205,7 @@ npm run dev        # build + node --watch
   - 形态：`packages/connector-weixin` 纯网络包——按契约 v2 进场（声明 + normalize + harness 验收通过），`config.toml` 一节 `[connectors.weixin]` 声明即启用；core 侧只有三处平台中立的产品面泛化（见「分仓拓扑」）。独立分支 `connector/wx`（孤儿分支，根=包目录；2026-11-25 起为 `packages/connector-weixin` submodule 源，同 `connector/qq`、`connector/tg`）。
   - 红线：**不得使用 openclaw-weixin 包本体、不得桥接 OneBot 微信实现**（全是注入式，违反硬约束 #1）——只作协议说明书逆向自研。
   - 风险：iLink 协议非公开文档化（协议漂移）、腾讯条款保留控制权（条款灰度）——协议基准版本钉死（`ILINK_CHANNEL_VERSION`）、未知扫码状态宽容、发送软频控默认开启、包内 README 风险声明。
-  - 平台语义：仅 chat、无被动窗口、无额度、无 recall、无 opt-in（`proactiveOptIn: false`——iLink 无 opt 事件概念，「能对话即能发」；chat-opt 等价映射由插件入站落地，core gate 按 caps 跳过 QQ 式校验）；文本上限 4000 码点。注意基座工具面恒 13——`recall` 仍在名单里，微信 bot 调用得到可操作错误（caps 只让 core 不要求该原语，并不会把工具摘掉）。
+  - 平台语义：仅 chat、无被动窗口、无额度、无 recall、无 opt-in（`proactiveOptIn: false`——iLink 无 opt 事件概念，「能对话即能发」；chat-opt 等价映射由插件入站落地，core gate 按 caps 跳过 QQ 式校验）；文本上限 4000 码点。注意基座工具面恒 12——`recall` 仍在名单里，微信 bot 调用得到可操作错误（caps 只让 core 不要求该原语，并不会把工具摘掉）。
   - **待办（按优先级）**：① ~~真人扫码后的收发段验收~~ **已完成（2026-11-24）**：收发主链路 + 媒体双链路 + 发送路由修复全通，清单见包内 README「待真机验证」；剩余观察项（语音消息 / need_verifycode / token 失效信号）随运行收集。② 配对码二次校验（`need_verifycode`）的输入通道（WebUI 目前以可操作错误终止）；③ 凭据热更新（token 失效 / `binded_redirect` 后免移除重绑）；④ 语音条发送的线上形状核实（当前按文件附件降级）；⑤ 微信版告知义务模板。
 - **P5 收尾遗留**：sender core 残留 QQ 专属文案清理；WebUI 设置页按平台 caps 渲染收尾（quota/认证等级=QQ 专属面板；「添加机器人」的平台选择 / 多平台表单 / 多平台扫码已于 2026-11-24 完成）；npmjs/github 插件来源安装流程文档（decl.ts 校验已在，装包步骤待写）。
 - **勿回退的既定决策**：契约 v2（normalize 必备 + ingest 表驱动 + parser 在插件仓）；config.toml 唯一配置权威（env 退役）；上行唯一出口 host.ingest；基座工具名单恒定 + 注册/删除不进工具面；凭据只落 SQLite；迁移只追加 version N。
