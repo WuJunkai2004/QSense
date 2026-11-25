@@ -6,16 +6,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { BotRegistry } from "../src/bots";
 import { createLogger } from "../src/utils/logger";
 import { buildServer } from "../src/server/http";
-import { openDatabase, runMigrations } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 import { Repo } from "../src/store/repo";
 import { makeFakeRuntime } from "./helpers/qq-runtime";
+import { makeTestDb } from "./helpers/db";
 
 const TOKEN = "register-test-admin-token-0123456789abcdef";
 
@@ -28,10 +24,8 @@ interface Fixture {
 }
 
 async function setupServer(): Promise<Fixture> {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-register-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qqbot-register-");
+  const { db, repo } = t;
   repo.ensureRuntime();
   repo.setAdminToken(TOKEN);
   // verify 假件：secret="bad" 模拟官方凭据校验拒绝（真机闸门在连接器 verifyCredential）
@@ -63,12 +57,7 @@ async function setupServer(): Promise<Fixture> {
     added: fxRuntime.added,
     close: async () => {
       await app.close();
-      db.close();
-      try {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-      } catch {
-        /* best-effort */
-      }
+      t.close();
     },
   };
 }

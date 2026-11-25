@@ -3,9 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { makeTestDb } from "./helpers/db";
 import {
   ConnectorRegistry,
   type ConnectorLogger,
@@ -18,8 +16,6 @@ import {
 } from "@qsense/connector-telegram";
 import { createIngestPipeline } from "../src/connectors/ingest";
 import { Repo } from "../src/store/repo";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 
 /** 表驱动 ingest 台架：真 telegram 插件（QQ 分支测试另行注册 qq 插件） */
 function makePipeline(repo: Repo, withQq = false) {
@@ -56,11 +52,9 @@ const GROUP_TEXT = {
 };
 
 test("parser：私聊 → scope chat；handler 私聊落 C2C 开关（opt-in 等价映射）", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tg-parser-"));
+  const t = makeTestDb("tg-parser-");
   try {
-    const db: DB = openDatabase(dir);
-    runMigrations(db, migrations);
-    const repo = new Repo(db);
+    const { db, repo } = t;
     const priv = {
       update_id: 5,
       message: {
@@ -82,22 +76,15 @@ test("parser：私聊 → scope chat；handler 私聊落 C2C 开关（opt-in 等
       )
       .get() as { scope: string; scope_id: string; msg_id: string };
     assert.deepEqual(row, { scope: "chat", scope_id: "42", msg_id: "45" });
-    db.close();
   } finally {
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {
-      /* best-effort */
-    }
+    t.close();
   }
 });
 
 test("handler：群消息 → messages + groups 在册（开关=1）+ sessions 登记", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tg-parser-group-"));
+  const t = makeTestDb("tg-parser-group-");
   try {
-    const db: DB = openDatabase(dir);
-    runMigrations(db, migrations);
-    const repo = new Repo(db);
+    const { db, repo } = t;
     // 群消息经真管线落库 + group-seen 效应（群注册表在册、开关=1）
     makePipeline(repo)({ botId: "TG", payload: payloadOf(GROUP_TEXT) });
     assert.equal(repo.detectSessionKind("TG", "-100999"), "group");
@@ -107,22 +94,15 @@ test("handler：群消息 → messages + groups 在册（开关=1）+ sessions �
       )
       .get() as { full_msg_enabled: number };
     assert.equal(grp.full_msg_enabled, 1);
-    db.close();
   } finally {
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {
-      /* best-effort */
-    }
+    t.close();
   }
 });
 
 test("ingest 管线（表驱动）：telegram / qq 信封各归各的插件 normalize", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "tg-ingest-"));
+  const t = makeTestDb("tg-ingest-");
   try {
-    const db: DB = openDatabase(dir);
-    runMigrations(db, migrations);
-    const repo = new Repo(db);
+    const { repo } = t;
     const pipeline = makePipeline(repo, true);
     // telegram 分支
     pipeline({ botId: "TG", payload: payloadOf(GROUP_TEXT) });
@@ -140,12 +120,7 @@ test("ingest 管线（表驱动）：telegram / qq 信封各归各的插件 norm
     };
     pipeline({ botId: "QQBOT", payload: qqEnvelope });
     assert.equal(repo.detectSessionKind("QQBOT", "QQG"), "group");
-    db.close();
   } finally {
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {
-      /* best-effort */
-    }
+    t.close();
   }
 });

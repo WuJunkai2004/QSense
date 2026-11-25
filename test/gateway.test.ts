@@ -10,9 +10,6 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { ConnectorRegistry, FakeNetKit, jsonResponse } from "@qsense/connector-sdk";
 import { createQqConnector } from "@qsense/connector-qq";
 import {
@@ -23,10 +20,9 @@ import { createIngestPipeline } from "../src/connectors/ingest";
 import type { InboundEffect, NormalizedMessage } from "@qsense/connector-sdk";
 import { BotRegistry } from "../src/bots";
 import { createLogger } from "../src/utils/logger";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 import { Repo } from "../src/store/repo";
 import { MockGateway } from "./helpers/mock-gateway";
+import { makeTestDb, type TestDb } from "./helpers/db";
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((r) => setTimeout(r, ms));
@@ -51,7 +47,8 @@ async function waitFor(
 
 interface Ctx {
   dir: string;
-  db: DB;
+  db: TestDb["db"];
+  closeDb: () => void;
   gw: MockGateway;
   registry: BotRegistry;
   captured: Array<{ messages: NormalizedMessage[]; effects: InboundEffect[] }>;
@@ -64,9 +61,8 @@ async function setup(
   opts?: ConstructorParameters<typeof MockGateway>[0],
   behavior?: { receiveEnabled?: boolean },
 ): Promise<Ctx> {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-gw-test-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
+  const t = makeTestDb("qqbot-gw-test-");
+  const { db, repo, dir } = t;
   const gw = new MockGateway({ heartbeatIntervalMs: 40, ...opts });
   await gw.listen();
 
@@ -79,7 +75,6 @@ async function setup(
   if (behavior?.receiveEnabled === false) {
     registry.setReceiveEnabled("10001", false); // 模拟 WebUI 已禁用后再启动
   }
-  const repo = new Repo(db);
   const captured: Array<{ messages: NormalizedMessage[]; effects: InboundEffect[] }> = [];
   const statuses: GatewayStatus[] = [];
   let clearCount = 0;
@@ -120,6 +115,7 @@ async function setup(
   return {
     dir,
     db,
+    closeDb: t.close,
     gw,
     registry,
     captured,
@@ -133,17 +129,7 @@ async function teardown(ctx: Ctx): Promise<void> {
   ctx.runtime.stop();
   await ctx.runtime.start().catch(() => undefined); // 等连接循环退出
   await ctx.gw.close();
-  ctx.db.close();
-  try {
-    rmSync(ctx.dir, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    });
-  } catch {
-    /* Windows 句柄延迟，best-effort */
-  }
+  ctx.closeDb();
 }
 
 const readyAt = (ctx: Ctx): Promise<void> =>

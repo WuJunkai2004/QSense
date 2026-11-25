@@ -6,14 +6,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { BotRegistry, BotRegistryError } from "../src/bots";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
+import type { DB } from "../src/store/db";
 import { Repo } from "../src/store/repo";
 import { runTool, type ToolContext } from "../src/tools/defs";
+import { makeTestDb, type TestDb } from "./helpers/db";
 
 const SEED_APPID = "10001";
 const SEED = {
@@ -22,26 +19,8 @@ const SEED = {
 };
 const GROUP_A = "GROUP_A";
 
-function setupDb(): { db: DB; close: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-m8-bots-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  return {
-    db,
-    close: () => {
-      db.close();
-      try {
-        rmSync(dir, {
-          recursive: true,
-          force: true,
-          maxRetries: 10,
-          retryDelay: 100,
-        });
-      } catch {
-        /* best-effort */
-      }
-    },
-  };
+function setupDb(): TestDb {
+  return makeTestDb("qqbot-m8-bots-");
 }
 
 function newRegistry(

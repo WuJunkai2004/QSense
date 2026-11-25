@@ -3,16 +3,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { makeTestDb, type TestDb } from "./helpers/db";
+import { saveTestMessage } from "./helpers/fixtures";
 import { createLogger } from "../src/utils/logger";
 import { Sender } from "../src/sender";
 import { describeSendError } from "../src/sender/errors";
 import { t } from "../src/i18n";
 import { normalizeQqEnvelope } from "@qsense/connector-qq";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 import { BotRegistry } from "../src/bots";
 import { Repo } from "../src/store/repo";
 import { runTool } from "../src/tools/defs";
@@ -116,7 +113,7 @@ function makeNetMock(
 
 /** QQ 额度钩子台架：真插件（可注 limits）+ 宿主上下面绑定（记账走 kv StatePort） */
 function makeQqHooks(
-  fx: { db: DB; repo: Repo; registry: BotRegistry },
+  fx: Pick<Fixture, "db" | "repo" | "registry">,
   limits?: Partial<QqSendLimits>,
 ): {
   hooks: {
@@ -151,18 +148,13 @@ function makeQqHooks(
   };
 }
 
-interface Fixture {
-  db: DB;
-  repo: Repo;
+interface Fixture extends TestDb {
   registry: BotRegistry;
-  close: () => void;
 }
 
 function setupDb(): Fixture {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-m4-test-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qqbot-m4-test-");
+  const { db, repo } = t;
   // 基座 bot 直接入 bots 表（白名单含 GROUP），发送开关走库并置 true。
   db.prepare(
     `INSERT INTO bots(appid, name, secret, agent_token, allow_groups, auth_level, created_at)
@@ -178,29 +170,11 @@ function setupDb(): Fixture {
   );
   repo.ensureRuntime();
   repo.setSendEnable(true);
-  const registry = new BotRegistry({ db });
-  return {
-    registry,
-    db,
-    repo,
-    close: () => {
-      db.close();
-      try {
-        rmSync(dir, {
-          recursive: true,
-          force: true,
-          maxRetries: 10,
-          retryDelay: 100,
-        });
-      } catch {
-        /* best-effort */
-      }
-    },
-  };
+  return { ...t, registry: new BotRegistry({ db }) };
 }
 
 function seedInbound(repo: Repo, msgId: string, ageMs = 0): void {
-  repo.saveMessage({
+  saveTestMessage(repo, {
     botId: BOT,
     scope: "group",
     scopeId: GROUP,
@@ -209,12 +183,7 @@ function seedInbound(repo: Repo, msgId: string, ageMs = 0): void {
     authorName: "小明",
     ts: Date.now() - ageMs,
     content: "收到请回复",
-    mentions: [],
     text: "收到请回复",
-    quote: null,
-    records: [],
-    attachments: [],
-    rawJson: "{}",
   });
 }
 

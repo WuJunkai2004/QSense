@@ -4,15 +4,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BotRegistry } from "../src/bots";
 import { createLogger } from "../src/utils/logger";
 import { Sender } from "../src/sender";
 import { buildServer } from "../src/server/http";
-import { openDatabase, runMigrations } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
+import { makeTestDb, type TestDb } from "./helpers/db";
+import { saveTestMessage } from "./helpers/fixtures";
 import { Repo } from "../src/store/repo";
 import { makeFakeRuntime } from "./helpers/qq-runtime";
 import {
@@ -63,7 +62,7 @@ function makeNetMock(): MockNet & ConnectorNet {
 interface Fixture {
   baseUrl: string;
   net: MockNet;
-  db: import("../src/store/db").DB;
+  db: TestDb["db"];
   repo: Repo;
   agentToken: string;
   added: string[];
@@ -73,14 +72,12 @@ interface Fixture {
 }
 
 async function setupServer(seedMessages = true): Promise<Fixture> {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-m7-ui-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qqbot-m7-ui-");
+  const { db, repo, dir } = t;
 
   if (seedMessages) {
     for (let i = 1; i <= 5; i += 1) {
-      repo.saveMessage({
+      saveTestMessage(repo, {
         botId: BOT,
         scope: "group",
         scopeId: GROUP,
@@ -90,11 +87,7 @@ async function setupServer(seedMessages = true): Promise<Fixture> {
         authorRole: i === 1 ? "owner" : "member",
         ts: Date.now() - (6 - i) * 30_000,
         content: `消息正文${i}`,
-        mentions: [],
         text: `消息正文${i}`,
-        quote: null,
-        records: [],
-        attachments: [],
         rawJson: JSON.stringify({ id: `M${i}`, echoes: true }),
       });
     }
@@ -164,17 +157,7 @@ async function setupServer(seedMessages = true): Promise<Fixture> {
     cleared: fxRuntime.cleared,
     close: async () => {
       await app.close();
-      db.close();
-      try {
-        rmSync(dir, {
-          recursive: true,
-          force: true,
-          maxRetries: 10,
-          retryDelay: 100,
-        });
-      } catch {
-        /* best-effort */
-      }
+      t.close();
     },
   };
 }
@@ -883,10 +866,8 @@ const WX_POLL = "/ui/api/platforms/weixin/login/qr/poll";
 async function setupWeixinServer(
   steps: Array<QrcodeStatusResp>,
 ): Promise<WxFixture> {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-wx-ui-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qqbot-wx-ui-");
+  const { db, repo } = t;
   repo.ensureRuntime();
   repo.setAdminToken(TOKEN);
   repo.setSendEnable(true);
@@ -953,17 +934,7 @@ async function setupWeixinServer(
     added,
     close: async () => {
       await app.close();
-      db.close();
-      try {
-        rmSync(dir, {
-          recursive: true,
-          force: true,
-          maxRetries: 10,
-          retryDelay: 100,
-        });
-      } catch {
-        /* best-effort */
-      }
+      t.close();
     },
   };
 }

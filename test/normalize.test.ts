@@ -4,9 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { makeTestDb } from "./helpers/db";
 import {
   ConnectorRegistry,
   type ConnectorLogger,
@@ -20,8 +18,6 @@ import {
   type QqEventData,
 } from "@qsense/connector-qq";
 import { createIngestPipeline } from "../src/connectors/ingest";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 import { Repo, type MemberRow, type MsgRow } from "../src/store/repo";
 
 /** 表驱动 ingest 台架：真 QQ 插件 + 假日志（信封 {platform:"qq", type, data} 全链路） */
@@ -41,25 +37,8 @@ function makePipeline(repo: Repo) {
     pipeline({ botId, payload: { platform: "qq", type, data } });
 }
 
-function setupDb(): { dir: string; db: DB; repo: Repo } {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-m2-test-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  return { dir, db, repo: new Repo(db) };
-}
-
-function cleanup(dir: string, db: DB): void {
-  db.close();
-  try {
-    rmSync(dir, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    });
-  } catch {
-    /* Windows 句柄延迟，best-effort */
-  }
+function setupDb() {
+  return makeTestDb("qqbot-m2-test-");
 }
 
 const ev = (type: string, data: QqEventData = {}, botId = "10001"): QqEvent => ({
@@ -144,7 +123,7 @@ test("M2-1 元素树分解：文本/卡片/并行/引用结构化/记录拍平�
 });
 
 test("M2-2 迁移 v8：业务表齐全（合一消息/users/records），FTS 挂 text 可检索", () => {
-  const { dir, db, repo } = setupDb();
+  const { db, repo, close } = setupDb();
   try {
     const tables = (
       db
@@ -191,12 +170,12 @@ test("M2-2 迁移 v8：业务表齐全（合一消息/users/records），FTS 挂
     assert.equal(hits.length, 1);
     assert.equal(hits[0].msg_id, "m1");
   } finally {
-    cleanup(dir, db);
+    close();
   }
 });
 
 test("M2-3 官方形状群消息：规范化入库（scope 合一）、msg_id 幂等", () => {
-  const { dir, db, repo } = setupDb();
+  const { db, repo, close } = setupDb();
   try {
     const m = normalizeMessage(ev("GROUP_MESSAGE_CREATE", groupMsgShape));
     assert.ok(m !== null);
@@ -232,12 +211,12 @@ test("M2-3 官方形状群消息：规范化入库（scope 合一）、msg_id �
     assert.equal(row.records_count, 0);
     assert.equal(row.quote_json, null);
   } finally {
-    cleanup(dir, db);
+    close();
   }
 });
 
 test("M2-4 语音附件：kind 归一 voice，wav 转写地址与 ASR 文本保留", () => {
-  const { dir, db, repo } = setupDb();
+  const { db, repo, close } = setupDb();
   try {
     const m = normalizeMessage(
       ev("GROUP_MESSAGE_CREATE", {
@@ -274,12 +253,12 @@ test("M2-4 语音附件：kind 归一 voice，wav 转写地址与 ASR 文本保�
     assert.equal(saved[0].kind, "voice");
     assert.equal(saved[0].asr_refer_text, "明天下午三点开会");
   } finally {
-    cleanup(dir, db);
+    close();
   }
 });
 
 test("M2-5 成员名册 upsert（关系事实）+ users 昵称 last-write-wins", () => {
-  const { dir, db, repo } = setupDb();
+  const { db, repo, close } = setupDb();
   try {
     handleGatewayEvent(repo, ev("GROUP_MESSAGE_CREATE", groupMsgShape));
     handleGatewayEvent(
@@ -312,12 +291,12 @@ test("M2-5 成员名册 upsert（关系事实）+ users 昵称 last-write-wins",
     assert.equal(u.name, "明明");
     assert.equal(repo.userNameOf("10001", "MEMBER_OPENID_A"), "明明");
   } finally {
-    cleanup(dir, db);
+    close();
   }
 });
 
 test("M2-6 群注册表生命周期：ADD(0) → 全量消息(1) → REJECT(0) → DEL_ROBOT(移除)", () => {
-  const { dir, db, repo } = setupDb();
+  const { db, repo, close } = setupDb();
   try {
     const flag = (): number | undefined =>
       (
@@ -352,12 +331,12 @@ test("M2-6 群注册表生命周期：ADD(0) → 全量消息(1) → REJECT(0) �
     handleGatewayEvent(repo, ev("GROUP_DEL_ROBOT", { group_openid: "G1" }));
     assert.equal(flag(), undefined, "DEL_ROBOT 后注册表移除");
   } finally {
-    cleanup(dir, db);
+    close();
   }
 });
 
 test("M2-7 C2C 单聊入库（scope=chat 合一表）+ 用户级主动消息开关（kv）", () => {
-  const { dir, db, repo } = setupDb();
+  const { db, repo, close } = setupDb();
   try {
     handleGatewayEvent(
       repo,
@@ -390,12 +369,12 @@ test("M2-7 C2C 单聊入库（scope=chat 合一表）+ 用户级主动消息开�
     );
     assert.equal(repo.getC2cSwitch("10001", "C2C_OPENID_U1"), true);
   } finally {
-    cleanup(dir, db);
+    close();
   }
 });
 
 test("M2-9 元素消息分解落库：记录标记+records；畸形容器不炸", () => {
-  const { dir, db, repo } = setupDb();
+  const { db, repo, close } = setupDb();
   try {
     const m = normalizeMessage(
       ev("GROUP_MESSAGE_CREATE", {
@@ -439,7 +418,7 @@ test("M2-9 元素消息分解落库：记录标记+records；畸形容器不炸"
     ).n;
     assert.equal(n, 1, "畸形与未知事件不入库");
   } finally {
-    cleanup(dir, db);
+    close();
   }
 });
 

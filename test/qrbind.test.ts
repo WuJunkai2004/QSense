@@ -7,8 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createCipheriv, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeNetKit, jsonResponse, type HttpClient } from "@qsense/connector-sdk";
 import { BotRegistry } from "../src/bots";
@@ -20,10 +19,8 @@ import {
   pollQrBind,
 } from "@qsense/connector-qq";
 import { buildServer } from "../src/server/http";
-import { openDatabase, runMigrations } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
-import { Repo } from "../src/store/repo";
 import { makeFakeRuntime } from "./helpers/qq-runtime";
+import { makeTestDb } from "./helpers/db";
 
 const TOKEN = "qr-test-admin-token-0123456789abcdef";
 
@@ -156,10 +153,8 @@ interface QrFixture {
 }
 
 async function setupQrServer(seedAppid?: string): Promise<QrFixture> {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-qr-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qqbot-qr-");
+  const { db, repo, dir } = t;
   repo.ensureRuntime();
   repo.setAdminToken(TOKEN_ADMIN);
   const registry = new BotRegistry({
@@ -233,17 +228,7 @@ async function setupQrServer(seedAppid?: string): Promise<QrFixture> {
     upstream,
     close: async () => {
       await app.close();
-      db.close();
-      try {
-        rmSync(dir, {
-          recursive: true,
-          force: true,
-          maxRetries: 10,
-          retryDelay: 100,
-        });
-      } catch {
-        /* best-effort */
-      }
+      t.close();
     },
   };
 }
@@ -406,11 +391,9 @@ test("qrbind 集成：扫码添加重复 appid → 400 可操作错误，不落�
 });
 
 test("qrbind 集成：上游不可达 → 502 且提示可手动添加", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-qr502-"));
+  const t = makeTestDb("qqbot-qr502-");
   try {
-    const db = openDatabase(dir);
-    runMigrations(db, migrations);
-    const repo = new Repo(db);
+    const { db, repo } = t;
     repo.ensureRuntime();
     repo.setAdminToken(TOKEN_ADMIN);
     const registry = new BotRegistry({ db });
@@ -448,18 +431,9 @@ test("qrbind 集成：上游不可达 → 502 且提示可手动添加", async (
       assert.match(body.error, /手动方式添加/);
     } finally {
       await app.close();
-      db.close();
+      t.close();
     }
   } finally {
-    try {
-      rmSync(dir, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 100,
-      });
-    } catch {
-      /* best-effort */
-    }
+    t.close();
   }
 });

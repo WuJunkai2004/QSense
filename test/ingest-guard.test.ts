@@ -7,9 +7,6 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   ConnectorRegistry,
   UnifiedInboundSchema,
@@ -21,9 +18,8 @@ import {
 } from "@qsense/connector-sdk";
 import { z } from "zod";
 import { createIngestPipeline } from "../src/connectors/ingest";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 import { Repo } from "../src/store/repo";
+import { makeTestDb, type TestDb } from "./helpers/db";
 
 /** 正常成品消息工厂（over 允许注入非法字段值——测试的职责就是注入非法输入） */
 function msg(over: Partial<NormalizedMessage>): NormalizedMessage {
@@ -54,9 +50,10 @@ function fx(over: Partial<InboundEffect>): InboundEffect {
 
 interface TestRig {
   repo: Repo;
-  db: DB;
+  db: TestDb["db"];
   warns: string[];
   dir: string;
+  closeDb: () => void;
   /** 投递一批（inbound 预校验形状直接透传给管线——测试完全控制管线产出的垃圾值） */
   feed: (inbound: InboundWire | null) => void;
 }
@@ -112,10 +109,8 @@ const passThrough = (_botId: string, payload: RawEnvelope) =>
 
 /** 台架：fake 插件（normalize=透传）+ 假日志（收集 warn）+ 真库 */
 function setup(): TestRig {
-  const dir = mkdtempSync(join(tmpdir(), "qsense-ingest-guard-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qsense-ingest-guard-");
+  const { db, repo, dir } = t;
   const warns: string[] = [];
   const log: ConnectorLogger = {
     debug: () => undefined,
@@ -134,6 +129,7 @@ function setup(): TestRig {
     db,
     warns,
     dir,
+    closeDb: t.close,
     feed: (inbound) => {
       pipeline({
         botId: "bot-t1",
@@ -148,12 +144,7 @@ function setup(): TestRig {
 }
 
 function teardown(rig: TestRig): void {
-  rig.db.close();
-  try {
-    rmSync(rig.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  } catch {
-    /* Windows 句柄延迟，best-effort */
-  }
+  rig.closeDb();
 }
 
 function countByMsgId(rig: TestRig, msgId: string): number {

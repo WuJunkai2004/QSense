@@ -3,9 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { makeTestDb } from "./helpers/db";
 import {
   ConnectorRegistry,
   type ConnectorLogger,
@@ -21,8 +19,6 @@ import {
 } from "@qsense/connector-weixin";
 import { createIngestPipeline } from "../src/connectors/ingest";
 import { Repo } from "../src/store/repo";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 
 const BOT = "b0f5860fdecb-im-bot";
 const USER = "f2d8a1c4b7e9@im.wechat";
@@ -66,25 +62,12 @@ function makePipeline(repo: Repo) {
   return createIngestPipeline({ repo, log, plugins });
 }
 
-function openDb(): { db: DB; dir: string } {
-  const dir = mkdtempSync(join(tmpdir(), "wx-parser-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  return { db, dir };
-}
 
-function closeDb(db: DB, dir: string): void {
-  db.close();
-  try {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  } catch {
-    /* best-effort */
-  }
-}
 
 test("真管线：入库行/会话注册表/opt-in + raw 打码 + 引用懒补（msgIdx=message_id）+ 幂等", () => {
-  const { db, dir } = openDb();
+  const t = makeTestDb("wx-parser-");
   try {
+    const { db } = t;
     const repo = new Repo(db);
     const pipeline = makePipeline(repo);
     pipeline({ botId: BOT, payload: payloadOf(textMsg({ message_id: "100" })) });
@@ -122,13 +105,14 @@ test("真管线：入库行/会话注册表/opt-in + raw 打码 + 引用懒补�
       .get(BOT) as { n: number };
     assert.equal(Number(n.n), 2);
   } finally {
-    closeDb(db, dir);
+    t.close();
   }
 });
 
 test("多平台并存：weixin 信封只进 weixin parser（qq / telegram 插件同注册表不受扰）", () => {
-  const { db, dir } = openDb();
+  const t = makeTestDb("wx-parser-");
   try {
+    const { db } = t;
     const repo = new Repo(db);
     const pipeline = makePipeline(repo);
     pipeline({
@@ -143,6 +127,6 @@ test("多平台并存：weixin 信封只进 weixin parser（qq / telegram 插件
     assert.equal(repo.detectSessionKind("QQBOT", "G"), "group");
     assert.equal(repo.detectSessionKind(BOT, USER), "chat");
   } finally {
-    closeDb(db, dir);
+    t.close();
   }
 });

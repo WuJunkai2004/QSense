@@ -4,9 +4,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { makeTestDb, type TestDb } from "./helpers/db";
+import { saveTestMessage } from "./helpers/fixtures";
 import { ConnectorRegistry } from "@qsense/connector-sdk";
 import { createQqConnector } from "@qsense/connector-qq";
 import { buildServer } from "../src/server/http";
@@ -18,8 +17,6 @@ import {
   type WaitResponse,
 } from "../src/server/wait";
 import { createIngestPipeline } from "../src/connectors/ingest";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 import { BotRegistry } from "../src/bots";
 import { Repo } from "../src/store/repo";
 
@@ -32,7 +29,7 @@ interface Fixture {
   agentToken: string;
   hub: WaitHub;
   repo: Repo;
-  db: DB;
+  db: TestDb["db"];
   close: () => Promise<void>;
 }
 
@@ -47,7 +44,7 @@ function publishOf(hub: WaitHub, repo: Repo) {
     mentions?: number;
     text?: string;
   }): void => {
-    repo.saveMessage({
+    saveTestMessage(repo, {
       botId: APPID,
       scope: opts.scope,
       scopeId: opts.scopeId,
@@ -56,14 +53,10 @@ function publishOf(hub: WaitHub, repo: Repo) {
       ts: Date.now(),
       text: opts.text ?? "hello",
       content: opts.text ?? "hello",
-      quote: null,
-      records: [],
       mentions: Array.from({ length: opts.mentions ?? 0 }, (_, i) => ({
         id: `MENTION_${i}`,
       })),
       ...(opts.atMe !== undefined ? { atMe: opts.atMe } : {}),
-      attachments: [],
-      rawJson: "{}",
     });
     hub.publish({
       botId: APPID,
@@ -77,10 +70,8 @@ function publishOf(hub: WaitHub, repo: Repo) {
 }
 
 async function setupFixture(opts: { maxWaitersPerBot?: number } = {}): Promise<Fixture> {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-wait-test-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qqbot-wait-test-");
+  const { db, repo } = t;
   repo.ensureRuntime();
   repo.setGroupSwitch(APPID, GROUP, true); // 群注册表：listConversations 群侧权威源
   const registry = new BotRegistry({ db });
@@ -118,12 +109,7 @@ async function setupFixture(opts: { maxWaitersPerBot?: number } = {}): Promise<F
     close: async () => {
       app.server.closeAllConnections?.(); // 断掉 undici keep-alive 连接，close 即刻返回
       await app.close();
-      db.close();
-      try {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-      } catch {
-        /* best-effort */
-      }
+      t.close();
     },
   };
 }

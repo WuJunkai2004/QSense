@@ -5,8 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger } from "../src/utils/logger";
 import {
@@ -18,10 +17,9 @@ import {
 import { Sender } from "../src/sender";
 import { beijingDate, dailyCountOf } from "@qsense/connector-qq";
 import { MemoryStatePort } from "@qsense/connector-sdk";
+import { makeTestDb, type TestDb } from "./helpers/db";
 import { buildServer } from "../src/server/http";
 import { BotRegistry } from "../src/bots";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 import { Repo } from "../src/store/repo";
 
 const GROUP = "G1";
@@ -38,7 +36,7 @@ const PNG_BYTES = Buffer.from(
 );
 
 interface Fixture {
-  db: DB;
+  db: TestDb["db"];
   repo: Repo;
   registry: BotRegistry;
   assets: AssetStore;
@@ -48,10 +46,8 @@ interface Fixture {
 }
 
 function setupFx(): Fixture {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-assets-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qqbot-assets-");
+  const { db, repo, dir } = t;
   // 基座 bot 直接入 bots 表（白名单含 GROUP），发送开关置 true
   db.prepare(
     `INSERT INTO bots(appid, name, secret, agent_token, allow_groups, auth_level, created_at)
@@ -85,11 +81,7 @@ function setupFx(): Fixture {
     app,
     dir,
     cleanup: () => {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-      } catch {
-        /* best-effort（Windows EPERM 可忽略） */
-      }
+      t.close();
     },
   };
 }

@@ -4,9 +4,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { makeTestDb, type TestDb } from "./helpers/db";
+import { saveTestMessage } from "./helpers/fixtures";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { CallToolRequest } from "@modelcontextprotocol/sdk/types.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -19,8 +18,6 @@ import { createLogger } from "../src/utils/logger";
 import { Sender } from "../src/sender";
 import { ConnectorSupervisor } from "../src/connectors/runtime";
 import { createBotHost, configSnapshotOf } from "../src/connectors/host";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 import { BotRegistry } from "../src/bots";
 import { Repo } from "../src/store/repo";
 
@@ -32,7 +29,7 @@ interface Fixture {
   agentToken: string;
   /** telegramBot 模式下第二个 bot 的 agent_token（跨平台工具过滤用例） */
   tgAgentToken: string | null;
-  db: DB;
+  db: TestDb["db"];
   /** hangSend 模式下解锁挂起的 sendRaw（幂等；其余模式为 no-op） */
   hang: { release: () => void };
   close: () => Promise<void>;
@@ -50,10 +47,8 @@ interface SetupOpts {
 }
 
 async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-m3-test-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qqbot-m3-test-");
+  const { db, repo } = t;
 
   // 种子数据：2 群 + 3 成员 + 5 条消息（含合并转发展开文本）
   const seed = [
@@ -99,7 +94,7 @@ async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
     },
   ];
   for (const s of seed) {
-    repo.saveMessage({
+    saveTestMessage(repo, {
       botId: "10001",
       scope: "group",
       scopeId: GROUP,
@@ -110,10 +105,6 @@ async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
       ts: Date.now() - s.ageH * 3600 * 1000,
       text: s.content,
       content: s.content,
-      quote: null,
-      records: [],
-      mentions: [],
-      attachments: [],
       rawJson: JSON.stringify({ id: s.msgId }),
     });
   }
@@ -219,17 +210,7 @@ async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
     hang: { release: releaseHang },
     close: async () => {
       await app.close();
-      db.close();
-      try {
-        rmSync(dir, {
-          recursive: true,
-          force: true,
-          maxRetries: 10,
-          retryDelay: 100,
-        });
-      } catch {
-        /* best-effort */
-      }
+      t.close();
     },
   };
 }

@@ -8,20 +8,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { BotRegistry } from "../src/bots";
 import { createLogger } from "../src/utils/logger";
 import { Sender } from "../src/sender";
 import type { ConnectorNet } from "@qsense/connector-sdk";
 import { buildServer } from "../src/server/http";
-import { openDatabase, runMigrations, type DB } from "../src/store/db";
-import { migrations } from "../src/store/migrations";
 import { Repo } from "../src/store/repo";
 import { TtsError, synthesizeSpeech, ttsEndpoint } from "../src/tts";
 import { runTool } from "../src/tools/defs";
 import { makeFakeRuntime } from "./helpers/qq-runtime";
+import { makeTestDb, type TestDb } from "./helpers/db";
 
 const BOT = "10001";
 const GROUP = "G1";
@@ -176,10 +172,8 @@ interface HttpFixture {
 }
 
 async function setupHttp(): Promise<HttpFixture> {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-tts-http-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qqbot-tts-http-");
+  const { db, repo } = t;
   repo.ensureRuntime();
   repo.setAdminToken(TOKEN);
   const registry = new BotRegistry({ db });
@@ -208,12 +202,7 @@ async function setupHttp(): Promise<HttpFixture> {
     repo,
     close: async () => {
       await app.close();
-      db.close();
-      try {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-      } catch {
-        /* best-effort */
-      }
+      t.close();
     },
   };
 }
@@ -350,11 +339,9 @@ test("tts 集成：test 试听（草稿优先/回退已存/未配置 400/上游 
   }
 
   // 上游 500 → 502 + 可操作文案
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-tts-502-"));
+  const t = makeTestDb("qqbot-tts-502-");
   try {
-    const db = openDatabase(dir);
-    runMigrations(db, migrations);
-    const repo = new Repo(db);
+    const { db, repo } = t;
     repo.ensureRuntime();
     repo.setAdminToken(TOKEN);
     repo.setTtsConfig({
@@ -391,14 +378,10 @@ test("tts 集成：test 试听（草稿优先/回退已存/未配置 400/上游 
       assert.match(((await res.json()) as { error: string }).error, /500/);
     } finally {
       await app.close();
-      db.close();
+      t.close();
     }
   } finally {
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {
-      /* best-effort */
-    }
+    t.close();
   }
 });
 
@@ -437,7 +420,7 @@ test("tts 集成：settings 的 tts_enabled 批量开关（回读 + 无效项 40
 // —— 工具层集成：send_media "tts:<文本>"（runTool + 真 Sender + net mock）——
 
 interface ToolFixture {
-  db: DB;
+  db: TestDb["db"];
   repo: Repo;
   registry: BotRegistry;
   sender: Sender;
@@ -447,10 +430,8 @@ interface ToolFixture {
 }
 
 function setupTool(): ToolFixture {
-  const dir = mkdtempSync(join(tmpdir(), "qqbot-tts-tool-"));
-  const db = openDatabase(dir);
-  runMigrations(db, migrations);
-  const repo = new Repo(db);
+  const t = makeTestDb("qqbot-tts-tool-");
+  const { db, repo } = t;
   db.prepare(
     `INSERT INTO bots(appid, name, secret, agent_token, allow_groups, auth_level, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -497,12 +478,7 @@ function setupTool(): ToolFixture {
     uploads,
     sends,
     close: () => {
-      db.close();
-      try {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-      } catch {
-        /* best-effort */
-      }
+      t.close();
     },
   };
 }
