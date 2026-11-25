@@ -11,6 +11,19 @@
       "default": "./dist/index.js"
     }
   },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "tsx --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@qsense/connector-sdk": "^2.4.0"
+  },
+  "devDependencies": {
+    "@qsense/connector-testkit": "^0.1.0",
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
   "private": true,
   "license": "MIT"
 }
