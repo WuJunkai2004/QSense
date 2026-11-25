@@ -5,7 +5,7 @@
 
 import type { ConnectorPluginFactory } from "@qsense/connector-sdk";
 import { createTelegramConnector } from "./plugin";
-import { TelegramApiError } from "./api";
+import { TelegramApiError } from "./transport/api";
 
 export type { TelegramConnectorOpts } from "./plugin";
 export { createTelegramConnector, TelegramApiError };
@@ -20,7 +20,7 @@ export type {
   TelegramVideo,
   TelegramDocument,
   TelegramFile,
-} from "./api";
+} from "./transport/api";
 // wire schema 与 API 工厂（测试/宿主按需构造假端点驱动的 api）
 export {
   createTelegramApi,
@@ -28,11 +28,11 @@ export {
   TelegramMessageSchema,
   TelegramMeSchema,
   TG_POLL_TIMEOUT_S,
-} from "./api";
-export type { TelegramApi } from "./api";
-export type { TgCallBody } from "./api";
+} from "./transport/api";
+export type { TelegramApi } from "./transport/api";
+export type { TgCallBody } from "./transport/api";
 // —— parser：信封级入口供测试/宿主按需引用 ——
-export { normalizeTelegramInbound } from "./parser";
+export { normalizeTelegramInbound } from "./inbound/parser";
 
 const factory: ConnectorPluginFactory = (init) =>
   createTelegramConnector({ log: init?.log });

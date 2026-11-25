@@ -11,7 +11,7 @@
 
 import { z, type ZodType } from "zod";
 import { isNetError, parseJsonWith, type HttpClient, type HttpResponse } from "@qsense/connector-sdk";
-import { tt } from "./texts";
+import { tt } from "../texts";
 
 /** Telegram API 错误（description 可读、error_code 官方码；分档判断在调用侧） */
 export class TelegramApiError extends Error {

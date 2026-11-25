@@ -28,9 +28,9 @@ import {
   TelegramInboundPayloadSchema,
   TelegramMeSchema,
   TG_ERROR_UNAUTHORIZED,
-} from "./api";
+} from "./transport/api";
 import { createTelegramInstance } from "./instance";
-import { normalizeTelegramInbound } from "./parser";
+import { normalizeTelegramInbound } from "./inbound/parser";
 import { tt } from "./texts";
 
 export interface TelegramConnectorOpts {

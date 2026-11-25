@@ -12,7 +12,7 @@ submodule 挂在宿主仓 `packages/connector-telegram`；宿主经 `config.toml
 | 面 | 内容 |
 | --- | --- |
 | `caps` | group + chat；媒体四项；`recall: true`；`passiveWindow: false`（无被动窗口语义，发送只走 proactive 通道） |
-| `normalize` | `Update` → `NormalizedMessage`（parser 在包内 `src/parser.ts`；轮询路径只守结构不守词表） |
+| `normalize` | `Update` → `NormalizedMessage`（parser 在包内 `src/inbound/parser.ts`；轮询路径只守结构不守词表） |
 | `create` | 每 bot 一个实例：长轮询循环 + 发送原语；`getMe` 身份在 plugin 创建时 fire-and-forget |
 | `hooks` | `verifyCredential`（`getMe` 探活） |
 | `webui` | 无平台自有路由（登录流为手工 token 表单） |
@@ -34,11 +34,11 @@ submodule 挂在宿主仓 `packages/connector-telegram`；宿主经 `config.toml
 | --- | --- |
 | `src/plugin.ts` | 声明面（caps / 凭据 schema / 校验钩子 / 工厂） |
 | `src/instance.ts` | 每 bot 实例：longPoll 循环、状态上报、`host.ingest` 上行、发送原语 |
-| `src/parser.ts` | `Update` → `NormalizedMessage`（契约 v2，解读权在插件） |
-| `src/api.ts` | Bot API 客户端（方法名 + wire schema，经 `ctx.net.http`） |
+| `src/inbound/parser.ts` | `Update` → `NormalizedMessage`（契约 v2，解读权在插件） |
+| `src/transport/api.ts` | Bot API 客户端（方法名 + wire schema，经 `ctx.net.http`） |
 | `src/texts.ts` | 包内文案（zh/en） |
 
 ## 测试
 
-测试在宿主仓 `test/telegram-*.test.ts`（connector 生命周期 + parser），零真实网络，驱动 = FakeNetKit。
-改本包源码后，先回宿主仓 `npm run build` 再跑测试（包名导入解析到 dist）。
+测试在本包 `test/`（connector 生命周期 + parser），零真实网络，驱动 = FakeNetKit。
+独立运行：`npm test`；改本包源码后先回宿主仓 `npm run build` 更新 `dist/`（宿主包名导入解析到 dist）。

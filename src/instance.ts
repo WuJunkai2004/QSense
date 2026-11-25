@@ -41,7 +41,7 @@ import {
   type TelegramInboundPayload,
   type TelegramMessage,
   type TelegramUpdate,
-} from "./api";
+} from "./transport/api";
 import { tt } from "./texts";
 
 export interface TelegramInstanceDeps {

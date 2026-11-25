@@ -25,7 +25,7 @@ import type {
   TelegramInboundPayload,
   TelegramMessage,
   TelegramUser,
-} from "./api";
+} from "../transport/api";
 
 function userNameOf(u: TelegramUser | undefined): string | undefined {
   if (u === undefined) return undefined;
