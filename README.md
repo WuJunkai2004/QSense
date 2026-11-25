@@ -14,7 +14,7 @@ QSense 的 QQ 官方机器人连接器（契约 v2 纯网络插件）。独立�
 | `normalize` | 官方事件信封 → `NormalizedMessage` / `InboundEffect`（解读权在插件；wire schema 见 `src/wire.ts`） |
 | `create` | 每 bot 一个 `ConnectorInstance`：`GatewayConnection` 生命周期 + `net.*` 发送原语 |
 | `hooks` | `verifyCredential`（token + 网关地址两级）、`proactiveGate` / `proactiveRecord`（令牌桶 + 日额度） |
-| `tools` | `quota`（平台扩展工具，基座 13 + 1） |
+| `tools` | `quota`（平台扩展工具，基座 12 + 1） |
 | `webui` | `/login/qr/*`（扫码配对）、`/quota`（额度水位） |
 
 上行唯一出口是 `host.ingest`，发送策略（被动窗口 / 幂等账本 / 门禁）在宿主 core，本包只做线格式组装与传输。
