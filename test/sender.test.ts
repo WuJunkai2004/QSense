@@ -1279,6 +1279,35 @@ test("caps 感知门禁：proactiveOptIn=false 平台跳过 opt-in 校验（微�
   }
 });
 
+test("caps 感知路由：passiveWindow=false 平台恒主动通道（新鲜窗内消息也不绑被动）", async () => {
+  const fx = setupDb();
+  try {
+    // 窗内新消息存在：QQ 语义（passiveWindow=true）会绑被动；本用例锁定 caps 降级路由
+    seedInbound(fx.repo, "M_FRESH", 60_000);
+    const mock = makeNetMock();
+    const sender = new Sender({
+      log: createLogger("error"),
+      repo: fx.repo,
+      bots: fx.registry,
+      transportFor: () => mock.mock,
+      capsFor: () => ({
+        scopes: ["group"],
+        media: { image: true, voice: true, video: false, file: false },
+        recall: false,
+        passiveWindow: false,
+        quota: false,
+        proactiveOptIn: false,
+      }),
+    });
+    const r = await sender.sendAuto(BOT, GROUP, "hi");
+    assert.equal(r.channel, "proactive");
+    assert.equal(r.status, "sent");
+    assert.equal(mock.replies.length, 0, "passiveWindow=false 平台不得走被动通道");
+  } finally {
+    fx.close();
+  }
+});
+
 test("transport 兜底：net.reply 未实现 → 可操作错误（消灭 TypeError 'reply is not a function'）", async () => {
   const fx = setupDb();
   try {
