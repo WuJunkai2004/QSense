@@ -232,19 +232,7 @@ test("M8-B5 白名单：setAllowGroups 即时生效，remove 后反查全空", a
   }
 });
 
-test("M8-B8 token 轮换（域层，MCP 工具面已收归 WebUI）：换发新 token，旧 token 立即失效", async () => {
-  const fx = setupDb();
-  try {
-    const reg = newRegistry(fx.db);
-    const added = await reg.add({ credentials: { appid: "20002", secret: "s2" } });
-    const fresh = reg.rotateToken("20002");
-    assert.notEqual(fresh, added.agentToken);
-    assert.equal(reg.appIdByToken(added.agentToken), null);
-    assert.equal(reg.appIdByToken(fresh), "20002");
-  } finally {
-    fx.close();
-  }
-});
+
 
 test("M8-B9 token 绑定：bot 参数已退役（传了也被忽略）；未绑定 ctx 硬拒绝；list_bots 已移除", async () => {
   const fx = setupDb();

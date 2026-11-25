@@ -120,7 +120,7 @@ admin token 登录。功能：多机器人管理（运行时添加/移除、多�
 
 ```bash
 npm run build   # tsc --noEmit + esbuild 四构建（宿主 + 三个 connector dist）
-npm test        # 292 用例全量（主仓 + 连接器包 test/ 聚合，零真实网络依赖），改完必跑
+npm test        # 291 用例全量（主仓 + 连接器包 test/ 聚合，零真实网络依赖），改完必跑
 npm start       # 起服务（读 config.toml，自动连官方网关）
 ```
 
