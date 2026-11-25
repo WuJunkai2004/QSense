@@ -1,0 +1,19 @@
+{
+  "name": "@qsense/connector-testkit",
+  "version": "0.1.0",
+  "description": "QSense 连接器测试核心：内存宿主 / 通用 fixture / 契约断言（仅测试依赖，不进任何生产源码或产物）",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "private": true,
+  "license": "MIT",
+  "dependencies": {
+    "@qsense/connector-sdk": "^2.4.0"
+  }
+}

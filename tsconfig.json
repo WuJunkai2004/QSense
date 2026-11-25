@@ -19,5 +19,5 @@
       "@qsense/connector-qq": ["./packages/connector-qq/src/index.ts"]
     },
   },
-  "include": ["src", "test", "packages/connector-sdk/src", "packages/connector-qq/src"],
+  "include": ["src", "test", "packages/*/src", "packages/*/test"],
 }
