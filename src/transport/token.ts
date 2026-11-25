@@ -4,7 +4,7 @@
 
 import { TokenManager } from "@tencent-connect/qqbot-nodejs/protocol";
 import type { ConnectorLogger } from "@qsense/connector-sdk";
-import { flatLogMeta } from "./logmeta";
+import { flatLogMeta } from "../protocol/logmeta";
 
 /** QQ 凭据形状（由 BotCreds.credential 承载） */
 export interface QqApp {

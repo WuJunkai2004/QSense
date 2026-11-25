@@ -4,7 +4,7 @@
 // 必须留在各自的结构字段中，避免智能体把引用当成当前消息正文。产出四类内容：
 // 本条文本行 / 渲染行（媒体占位 + 结构标记）/ 顶层引用 / 记录拍平子消息，
 // 分别落 text / content / quote_json / message_records。
-// 输入一律为 wire schema 解析产物（QqElement，见 ./wire）；元素类型经
+// 输入一律为 wire schema 解析产物（QqElement，见 ../protocol/wire）；元素类型经
 // elementTypeOf 归一为判别联合（0/3/101/102/103 + 未知宽容），walk 使用穷尽 switch。
 // 媒体以 `![附件n]` 占位符原位内联进渲染行（编号=attachments 下标+1）。103 引用
 // 元素自带 attachments 携带被引图片：占位符保留，但被引文字不再内联。
@@ -15,7 +15,7 @@ import type {
   NormalizedQuote,
   NormalizedRecord,
 } from "@qsense/connector-sdk";
-import type { QqElement, QqAuthor } from "./wire";
+import type { QqElement, QqAuthor } from "../protocol/wire";
 import {
   QQ_EL_ARK,
   QQ_EL_FORWARD,
@@ -23,7 +23,7 @@ import {
   QQ_EL_QUOTE,
   QQ_EL_TEXT,
   elementTypeOf,
-} from "./wire";
+} from "../protocol/wire";
 
 /** content_type → 归一 kind；语音可由 wav 转写地址/ASR 文本旁证；未知兜底 file */
 function kindOf(att: MediaFieldsLike): AttachmentKind {

@@ -14,14 +14,14 @@ import type {
   NormalizedMention,
   RawEnvelope,
 } from "@qsense/connector-sdk";
-import type { QqAttachment, QqAuthor, QqMention } from "./wire";
-import { QQ_EL_FORWARD } from "./wire";
+import type { QqAttachment, QqAuthor, QqMention } from "../protocol/wire";
+import { QQ_EL_FORWARD } from "../protocol/wire";
 import {
   QqEnvelopeSchema,
   QqMessageEventDataSchema,
   type QqEventData,
   type QqMessageEventData,
-} from "./wire";
+} from "../protocol/wire";
 import {
   AttachmentCollector,
   decomposeElements,

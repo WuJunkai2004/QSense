@@ -33,12 +33,12 @@ import {
   type QqSendLimits,
   type QuotaSnapshot,
 } from "./quota";
-import { createQrBindTask, pollQrBind } from "./qrbind";
-import { appOfCreds, type QqNetDeps } from "./net";
+import { createQrBindTask, pollQrBind } from "./login/qrbind";
+import { appOfCreds, type QqNetDeps } from "./transport/net";
 import { qqSendError } from "./errors";
-import { fetchGatewayUrl } from "./url";
-import { normalizeQqEnvelope } from "./normalize";
-import { TokenService, type QqApp } from "./token";
+import { fetchGatewayUrl } from "./transport/url";
+import { normalizeQqEnvelope } from "./inbound/normalize";
+import { TokenService, type QqApp } from "./transport/token";
 
 export interface QqConnectorOpts {
   /** 宿主根日志器（loadModule 注入；缺省=静默 noop，仅独立调试用） */

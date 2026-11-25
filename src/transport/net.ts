@@ -27,8 +27,8 @@ import type {
   SessionScope,
   UploadMediaWire,
 } from "@qsense/connector-sdk";
-import { flatLogMeta } from "./logmeta";
-import { tt } from "./texts";
+import { flatLogMeta } from "../protocol/logmeta";
+import { tt } from "../texts";
 
 /** 官方消息 API 最小接口（生产=SDK MessageApi/MediaApi 适配；测试=记录调用的 mock） */
 export interface QQSendApi {

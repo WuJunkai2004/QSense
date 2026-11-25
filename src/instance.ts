@@ -20,11 +20,11 @@ import type {
 } from "@qsense/connector-sdk";
 import { parseJsonWith } from "@qsense/connector-sdk";
 import { z } from "zod";
-import { flatLogMeta } from "./logmeta";
-import { OUR_INTENTS } from "./intents";
-import { createQqNet, appOfCreds, type QQSendApi } from "./net";
-import { fetchGatewayUrl } from "./url";
-import { TokenService, type QqApp } from "./token";
+import { flatLogMeta } from "./protocol/logmeta";
+import { OUR_INTENTS } from "./protocol/intents";
+import { createQqNet, appOfCreds, type QQSendApi } from "./transport/net";
+import { fetchGatewayUrl } from "./transport/url";
+import { TokenService, type QqApp } from "./transport/token";
 import { tt } from "./texts";
 
 /**

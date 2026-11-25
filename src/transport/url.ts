@@ -5,7 +5,7 @@
 import { z } from "zod";
 import type { HttpClient, HttpResponse } from "@qsense/connector-sdk";
 import { parseJsonWith } from "@qsense/connector-sdk";
-import { tt } from "./texts";
+import { tt } from "../texts";
 
 export const QQ_API_BASE = "https://api.bot.qq.com";
 
