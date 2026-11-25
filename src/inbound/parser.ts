@@ -30,7 +30,7 @@ import {
   WeixinMessageSchema,
   type MessageItem,
   type WeixinMessage,
-} from "./types";
+} from "../protocol/types";
 
 /** 上行载荷信封（instance → host.ingest）：core ingest 按 platform 字段路由到本 parser */
 export interface WeixinInboundPayload {

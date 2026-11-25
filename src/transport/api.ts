@@ -36,7 +36,7 @@ import {
   type QrcodeStatusResp,
   type SendMessageResp,
   type WeixinMessage,
-} from "./types";
+} from "../protocol/types";
 
 /** 错误分档：调用侧据此决定重试/致命/可操作文案 */
 export type WeixinApiKind =

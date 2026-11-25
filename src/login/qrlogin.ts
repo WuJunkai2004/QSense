@@ -19,10 +19,10 @@
 
 import { randomUUID } from "node:crypto";
 import type { ConnectorLogger, NetKit } from "@qsense/connector-sdk";
-import { LONG_POLL_TIMEOUT_MS, WeixinApiError, type WeixinApi } from "./api";
-import { WeixinError } from "./errors";
-import { tt } from "./texts";
-import { ILINK_BASE_URL, type QrcodeStatusResp } from "./types";
+import { LONG_POLL_TIMEOUT_MS, WeixinApiError, type WeixinApi } from "../transport/api";
+import { WeixinError } from "../errors";
+import { tt } from "../texts";
+import { ILINK_BASE_URL, type QrcodeStatusResp } from "../protocol/types";
 
 /** 扫码完成产出的凭据（credentialSchema 形状；落 bots.credentials_json） */
 export interface QrCredential {

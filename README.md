@@ -45,7 +45,7 @@
 | `ilink/bot/getuploadurl`                       | 取 CDN 预签名上传地址                                        |
 | `ilink/bot/msg/notifystart` / `notifystop`     | 在线状态对账（启动 / 停止，best-effort）                     |
 | `ilink/bot/get_bot_qrcode?bot_type=3`          | 取登录二维码（无 token）；体 `{local_token_list}`             |
-| `ilink/bot/get_qrcode_status?qrcode=…`（GET）  | 扫码状态，服务端长轮询挂起；7 态见 `src/qrlogin.ts`          |
+| `ilink/bot/get_qrcode_status?qrcode=…`（GET）  | 扫码状态，服务端长轮询挂起；7 态见 `src/login/qrlogin.ts`          |
 
 **uint64**：`message_id` / `msg_id` / `svr_id` 在线上是 JSON 数字，须先加引号再 `JSON.parse` 才无损（`parseWeixinJson`）。
 
@@ -107,17 +107,17 @@
 
 | 文件            | 职责                                                             |
 | --------------- | ---------------------------------------------------------------- |
-| `src/api.ts`    | HTTP 客户端：请求头、`base_info`、uint64 无损解析、错误分档       |
-| `src/types.ts`  | 线格式类型与协议常量                                              |
-| `src/aes.ts`    | AES-128-ECB 原语与两种 key 编码                                   |
-| `src/cdn.ts`    | CDN 加密上传 / 下载解密（含重试分档）                             |
-| `src/wire.ts`   | 出站素材嗅探、item 组装、无状态句柄编解码                          |
-| `src/enrich.ts` | 入站图片解密内联（中图优先 / 缩略图回落 / 尺寸闸门）              |
-| `src/quote.ts`  | 引用摘要与局部引用解析                                            |
-| `src/parser.ts` | `WeixinMessage` → `NormalizedMessage`（契约 v2，解读权在插件）    |
-| `src/qrlogin.ts`| 扫码登录状态机                                                    |
+| `src/transport/api.ts`    | HTTP 客户端：请求头、`base_info`、uint64 无损解析、错误分档       |
+| `src/protocol/types.ts`  | 线格式类型与协议常量                                              |
+| `src/protocol/aes.ts`    | AES-128-ECB 原语与两种 key 编码                                   |
+| `src/transport/cdn.ts`    | CDN 加密上传 / 下载解密（含重试分档）                             |
+| `src/protocol/wire.ts`   | 出站素材嗅探、item 组装、无状态句柄编解码                          |
+| `src/inbound/enrich.ts` | 入站图片解密内联（中图优先 / 缩略图回落 / 尺寸闸门）              |
+| `src/inbound/quote.ts`  | 引用摘要与局部引用解析                                            |
+| `src/inbound/parser.ts` | `WeixinMessage` → `NormalizedMessage`（契约 v2，解读权在插件）    |
+| `src/login/qrlogin.ts`| 扫码登录状态机                                                    |
 | `src/instance.ts`| 每 bot 实例：长轮询循环、状态持久化、收发原语                     |
 | `src/plugin.ts` | 插件声明面（caps / 凭据 / 扫码路由 / 校验钩子）                   |
 | `src/texts.ts`  | 包内文案（zh/en）                                                 |
 
-测试位于宿主仓 `test/weixin-*.test.ts`（parser / api / media / connector / qrlogin 五个文件，含 SDK conformance harness 验收），驱动统一为 FakeNetKit（`opts.net` 管控制面、`ctx.net` 管数据面：脚本化 http 应答 / longPoll 条目 / 时钟），零真实网络、包内零 overrides。改协议代码前先核对本文「协议事实速查」与 `test/weixin-api.test.ts`、`test/weixin-media.test.ts` 的规格；改包源码后先回宿主仓 `npm run build` 再跑测试（包名导入解析到 dist）。
+测试位于本包 `test/`（parser / api / media / connector / qrlogin 五个文件，含 SDK conformance harness 验收），驱动统一为 FakeNetKit（`opts.net` 管控制面、`ctx.net` 管数据面：脚本化 http 应答 / longPoll 条目 / 时钟），零真实网络、包内零 overrides。改协议代码前先核对本文「协议事实速查」与 `test/api.test.ts`、`test/media.test.ts` 的规格；独立运行 `npm test`，改包源码后先回宿主仓 `npm run build` 更新 `dist/`（宿主包名导入解析到 dist）。

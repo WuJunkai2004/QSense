@@ -21,7 +21,7 @@ export {
   type WeixinApi,
   type WeixinApiKind,
   type RequestOptions,
-} from "./api";
+} from "./transport/api";
 export {
   createWeixinInstance,
   type WeixinInstanceDeps,
@@ -33,7 +33,7 @@ export {
   quoteRefIdOf,
   weixinMsgIdOf,
   type WeixinInboundPayload,
-} from "./parser";
+} from "./inbound/parser";
 export {
   createQrLoginManager,
   credentialOfConfirmed,
@@ -43,7 +43,7 @@ export {
   type QrLoginManager,
   type QrLoginManagerDeps,
   type QrLoginState,
-} from "./qrlogin";
+} from "./login/qrlogin";
 export {
   cdnDownloadUrl,
   cdnUploadUrl,
@@ -52,13 +52,13 @@ export {
   outboundAesKey,
   uploadMediaToCdn,
   type CdnUploadResult,
-} from "./cdn";
+} from "./transport/cdn";
 export {
   aesEcbPaddedSize,
   decryptAesEcb,
   encryptAesEcb,
   parseAesKey,
-} from "./aes";
+} from "./protocol/aes";
 export {
   buildBotMessage,
   buildMediaItem,
@@ -72,9 +72,9 @@ export {
   MAX_UPLOAD_BYTES,
   type OutboundKind,
   type UploadedPlan,
-} from "./wire";
-export { digestOf, mediaLabelOf, resolvePartialQuote } from "./quote";
-export { enrichImages, sniffImageMime } from "./enrich";
+} from "./protocol/wire";
+export { digestOf, mediaLabelOf, resolvePartialQuote } from "./inbound/quote";
+export { enrichImages, sniffImageMime } from "./inbound/enrich";
 export {
   CONNECTOR_VERSION,
   ILINK_APP_ID,
@@ -102,7 +102,7 @@ export {
   type VideoItem,
   type VoiceItem,
   type WeixinMessage,
-} from "./types";
+} from "./protocol/types";
 
 const factory: ConnectorPluginFactory = (init) =>
   createWeixinConnector({ log: init?.log });

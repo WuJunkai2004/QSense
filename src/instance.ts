@@ -41,17 +41,17 @@ import {
   WeixinApiError,
   bizCodeOf,
   type WeixinApi,
-} from "./api";
-import { uploadMediaToCdn } from "./cdn";
-import { DEFAULT_MAX_INLINE_IMAGE_BYTES, enrichImages } from "./enrich";
+} from "./transport/api";
+import { uploadMediaToCdn } from "./transport/cdn";
+import { DEFAULT_MAX_INLINE_IMAGE_BYTES, enrichImages } from "./inbound/enrich";
 import { WeixinError } from "./errors";
 import {
   isSupportedInbound,
   quoteRefIdOf,
   weixinMsgIdOf,
   type WeixinInboundPayload,
-} from "./parser";
-import { digestOf, mediaLabelOf } from "./quote";
+} from "./inbound/parser";
+import { digestOf, mediaLabelOf } from "./inbound/quote";
 import { tt } from "./texts";
 import {
   ILINK_CDN_BASE_URL,
@@ -59,7 +59,7 @@ import {
   WeixinMessageSchema,
   type MessageItem,
   type WeixinMessage,
-} from "./types";
+} from "./protocol/types";
 import {
   MAX_TEXT_CHARS,
   MAX_UPLOAD_BYTES,
@@ -69,7 +69,7 @@ import {
   decodeHandle,
   encodeHandle,
   planUpload,
-} from "./wire";
+} from "./protocol/wire";
 
 export interface WeixinInstanceDeps {
   ctx: PluginContext;

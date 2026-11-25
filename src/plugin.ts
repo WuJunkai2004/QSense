@@ -28,17 +28,17 @@ import {
   type NetKit,
 } from "@qsense/connector-sdk";
 import { z } from "zod";
-import { WeixinApiError, createWeixinApi } from "./api";
+import { WeixinApiError, createWeixinApi } from "./transport/api";
 import { WeixinError } from "./errors";
 import { createWeixinInstance } from "./instance";
-import { WeixinInboundPayloadSchema, normalizeWeixinInbound } from "./parser";
+import { WeixinInboundPayloadSchema, normalizeWeixinInbound } from "./inbound/parser";
 import {
   createQrLoginManager,
   safeBaseUrl,
   type QrLoginManagerDeps,
-} from "./qrlogin";
+} from "./login/qrlogin";
 import { tt } from "./texts";
-import { ILINK_BASE_URL } from "./types";
+import { ILINK_BASE_URL } from "./protocol/types";
 
 export interface WeixinConnectorOpts {
   /** 宿主根日志器（loadModule 注入；缺省=静默 noop，仅独立调试用） */

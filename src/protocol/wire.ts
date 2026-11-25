@@ -10,9 +10,9 @@
 // 属未核实区：音频一律按「文件附件」降级发送（走已核实的 FILE 通道），不猜线上形状。
 
 import { z } from "zod";
-import type { CdnUploadResult } from "./cdn";
-import { outboundAesKey } from "./cdn";
-import { tt } from "./texts";
+import type { CdnUploadResult } from "../transport/cdn";
+import { outboundAesKey } from "../transport/cdn";
+import { tt } from "../texts";
 import {
   MessageItemType,
   MessageState,

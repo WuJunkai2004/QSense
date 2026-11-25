@@ -7,13 +7,13 @@
 // 语音（SILK）/文件/视频不内联：语音转写文本已随消息下发，文件/视频 get_media 本就不取。
 
 import type { HttpClient } from "@qsense/connector-sdk";
-import { downloadAndDecrypt, inboundImageKey } from "./cdn";
+import { downloadAndDecrypt, inboundImageKey } from "../transport/cdn";
 import {
   ILINK_CDN_BASE_URL,
   MessageItemType,
   type ImageItem,
   type WeixinMessage,
-} from "./types";
+} from "../protocol/types";
 
 /** 单张内联图上限（解密后字节）：决定「中图 or 缩略图」的取舍与落库体积 */
 export const DEFAULT_MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;

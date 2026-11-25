@@ -24,9 +24,9 @@ import {
   encryptAesEcb,
   parseAesKey,
   rawKeyToBase64,
-} from "./aes";
-import { tt } from "./texts";
-import type { CdnMedia, GetUploadUrlResp } from "./types";
+} from "../protocol/aes";
+import { tt } from "../texts";
+import type { CdnMedia, GetUploadUrlResp } from "../protocol/types";
 
 /** CDN 上传最大尝试次数（4xx 不重试） */
 const UPLOAD_MAX_RETRIES = 3;

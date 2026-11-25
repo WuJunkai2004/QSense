@@ -7,7 +7,7 @@
 // （算法移植参照实现 messaging/partial-quote.ts 的两种 endindex 解释）。
 
 import { createHash } from "node:crypto";
-import { MessageItemType, type PartialText, type WeixinMessage } from "./types";
+import { MessageItemType, type PartialText, type WeixinMessage } from "../protocol/types";
 
 /** 单条摘要保留的码点数上限（引用展示只取首行 ≤50 字，局部引用需全文锚定——400 字够用） */
 export const DIGEST_MAX_CHARS = 400;
