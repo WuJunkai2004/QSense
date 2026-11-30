@@ -296,6 +296,30 @@ interface PayloadJson {
 
 /** callTool + 单文本块解包：应答过 SDK CallToolResult schema（运行时锚点）后
  * 判别窄化取文本块——本文件所有被解包的调用都是文本块输出 */
+/** 错误路径断言样板收口：callTool → 期望 isError + 文案命中（string=includes / RegExp=match）。
+ *  返回文案文本供调用点补额外断言（避免为第二段断言多发一次 RPC）。 */
+async function expectToolError(
+  client: Client,
+  name: string,
+  args: CallToolRequest["params"]["arguments"],
+  pattern: string | RegExp,
+  note?: string,
+): Promise<string> {
+  const out = (await client.callTool({ name, arguments: args })) as {
+    isError?: boolean;
+    content: Array<{ text: string }>;
+  };
+  assert.equal(
+    out.isError,
+    true,
+    `应为可操作错误：${out.content[0]?.text ?? "（无内容）"}`,
+  );
+  const text = out.content[0]!.text;
+  if (pattern instanceof RegExp) assert.match(text, pattern);
+  else assert.ok(text.includes(pattern), note ?? `文案应包含「${pattern}」`);
+  return text;
+}
+
 async function callPayload(
   client: Client,
   name: string,
@@ -369,13 +393,11 @@ test("M3-2 listTools = 基座 12 + quota；未开启发送时写工具硬拒绝"
       "send_media",
     ]);
     // 双重门禁未开（发送开关缺省关）→ 写工具硬拒绝且不炸
-    const denied = (await client.callTool({
-      name: "send",
-      arguments: { id: GROUP, text: "test" },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(denied.isError, true);
-    assert.ok(
-      denied.content[0]!.text.includes("发送功能未启用"),
+    await expectToolError(
+      client,
+      "send",
+      { id: GROUP, text: "test" },
+      "发送功能未启用",
       "拒绝文案应指出写工具面未开启",
     );
   } finally {
@@ -402,20 +424,10 @@ test("跨平台工具过滤（P5）：telegram bot 工具面无 quota，跨平�
       "quota 是 QQ 平台扩展工具，telegram bot 不可见",
     );
     // 跨平台调用 quota → 可操作报错（指出归属平台与本 bot 平台）
-    const denied = (await client.callTool({
-      name: "quota",
-      arguments: {},
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(denied.isError, true);
-    assert.match(denied.content[0]!.text, /平台 qq 的扩展工具/);
-    assert.match(denied.content[0]!.text, /telegram/);
+    const deniedText = await expectToolError(client, "quota", {}, /平台 qq 的扩展工具/);
+    assert.match(deniedText, /telegram/);
     // 未知工具仍报可用名单（本平台过滤后的）
-    const noSuchTool = (await client.callTool({
-      name: "no_such_tool",
-      arguments: {},
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(noSuchTool.isError, true);
-    assert.match(noSuchTool.content[0]!.text, /未知工具/);
+    await expectToolError(client, "no_such_tool", {}, /未知工具/);
   } finally {
     await closeMcpClient(client);
     await fx.close();
@@ -525,14 +537,11 @@ test("M6-14 MCP 并发闸（真实路径）：占满上限后第二请求立即�
     );
 
     // 请求 B：闸满 → 立即得到「服务繁忙」（此刻 A 仍挂起，B 未排队等待）
-    const busy = (await client.callTool({
-      name: "list_all",
-      arguments: {},
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(busy.isError, true);
-    assert.ok(
-      busy.content[0]!.text.includes("服务繁忙"),
-      `应报服务繁忙：${busy.content[0]!.text}`,
+    await expectToolError(
+      client,
+      "list_all",
+      {},
+      "服务繁忙",
     );
 
     // 释放 A：正常完成且并发槽归还——后续请求不再繁忙（无占位泄漏）
@@ -627,41 +636,41 @@ test("M3-4 browse 锚点/前后文 / get_info 群名册 / quota / 错误可操�
     assert.equal(memberInfo.type, "member");
     assert.equal(memberInfo.member!.member_id, memberList[0]!.member_id);
 
-    const noMember = (await client.callTool({
-      name: "get_info",
-      arguments: { id: GROUP, member_id: "NO_SUCH_MEMBER" },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(noMember.isError, true);
-    assert.ok(noMember.content[0]!.text.includes("不在群"));
+    await expectToolError(
+      client,
+      "get_info",
+      { id: GROUP, member_id: "NO_SUCH_MEMBER" },
+      "不在群",
+    );
 
     const quota = await callPayload(client, "quota", {});
     assert.equal(quota.send_enabled, false);
     assert.equal(quota.proactive_sent_today, 0);
 
     // 不存在的锚点 → 可操作错误（isError=true 且不炸）
-    const miss = (await client.callTool({
-      name: "browse",
-      arguments: { id: GROUP, msg_id: "NOPE", mode: "around" },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(miss.isError, true);
-    assert.ok(miss.content[0]!.text.includes("search"), "错误提示应引导先搜索");
+    await expectToolError(
+      client,
+      "browse",
+      { id: GROUP, msg_id: "NOPE", mode: "around" },
+      "search",
+      "错误提示应引导先搜索",
+    );
 
     // 缺参数 → 可操作错误
-    const missing = (await client.callTool({
-      name: "get_new",
-      arguments: {},
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(missing.isError, true);
-    assert.ok(missing.content[0]!.text.includes("id"), "缺参提示应点名参数");
+    await expectToolError(
+      client,
+      "get_new",
+      {},
+      "id",
+      "缺参提示应点名参数",
+    );
 
     // 旧参数名 group → 可操作的更名提示（存量调用模式可立即自愈）
-    const renamed = (await client.callTool({
-      name: "get_new",
-      arguments: { group: GROUP },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(renamed.isError, true);
-    assert.ok(
-      renamed.content[0]!.text.includes("已更名 id"),
+    await expectToolError(
+      client,
+      "get_new",
+      { group: GROUP },
+      "已更名 id",
       "旧名 group 应报更名提示",
     );
   } finally {
@@ -897,12 +906,12 @@ test("M3-5b get_records：聊天记录拍平展开（users 昵称/嵌套 depth/�
     assert.equal(r1.depth, 1, "嵌套记录子层 depth+1");
 
     // 非聊天记录消息 → 可操作报错
-    const nope = (await client.callTool({
-      name: "get_records",
-      arguments: { id: GROUP, msg_id: "R0" },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(nope.isError, true);
-    assert.ok(nope.content[0]!.text.includes("records_count=0"));
+    await expectToolError(
+      client,
+      "get_records",
+      { id: GROUP, msg_id: "R0" },
+      "records_count=0",
+    );
   } finally {
     await closeMcpClient(client);
     await fx.close();
@@ -990,26 +999,26 @@ test("M3-6 get_media：图像块返回（多模态）；非图片/越界/缺消�
     assert.equal(ok.content[1]!.type, "text", "次块为元数据文本");
     assert.ok(String(ok.content[1]!.text).includes("a.png"));
 
-    const notImg = (await client.callTool({
-      name: "get_media",
-      arguments: { id: GROUP, msg_id: "MD1", n: 2 },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(notImg.isError, true);
-    assert.ok(notImg.content[0]!.text.includes("不是图片"));
+    await expectToolError(
+      client,
+      "get_media",
+      { id: GROUP, msg_id: "MD1", n: 2 },
+      "不是图片",
+    );
 
-    const oob = (await client.callTool({
-      name: "get_media",
-      arguments: { id: GROUP, msg_id: "MD1", n: 3 },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(oob.isError, true);
-    assert.ok(oob.content[0]!.text.includes("越界"));
+    await expectToolError(
+      client,
+      "get_media",
+      { id: GROUP, msg_id: "MD1", n: 3 },
+      "越界",
+    );
 
-    const miss = (await client.callTool({
-      name: "get_media",
-      arguments: { id: GROUP, msg_id: "NOPE", n: 1 },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(miss.isError, true);
-    assert.ok(miss.content[0]!.text.includes("search"));
+    await expectToolError(
+      client,
+      "get_media",
+      { id: GROUP, msg_id: "NOPE", n: 1 },
+      "search",
+    );
   } finally {
     globalThis.fetch = realFetch;
     await closeMcpClient(client);
@@ -1251,38 +1260,35 @@ test("M3-8 单聊读取面：get_new 水位/search/browse/get_info 走 c2c 缓�
     assert.equal(g.count, 5, "群聊种子消息照常拉取");
 
     // 探测语义：侧别由 id 决定——单聊 id 查群消息（及反向）均报"不存在，可先 search"
-    const wrongSide = (await client.callTool({
-      name: "browse",
-      arguments: { id: USER, msg_id: "M1", mode: "around" },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(wrongSide.isError, true);
-    assert.ok(
-      wrongSide.content[0]!.text.includes("search"),
+    await expectToolError(
+      client,
+      "browse",
+      { id: USER, msg_id: "M1", mode: "around" },
+      "search",
       "跨会话锚点报可定位错误",
     );
-    const wrongSide2 = (await client.callTool({
-      name: "browse",
-      arguments: { id: GROUP, msg_id: "C1", mode: "around" },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(wrongSide2.isError, true);
-    assert.ok(wrongSide2.content[0]!.text.includes("search"), "反向同理");
+    await expectToolError(
+      client,
+      "browse",
+      { id: GROUP, msg_id: "C1", mode: "around" },
+      "search",
+      "反向同理",
+    );
 
     // 真不存在的消息 → 仍走"可先 search"路径
-    const miss = (await client.callTool({
-      name: "browse",
-      arguments: { id: USER, msg_id: "NOPE", mode: "around" },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(miss.isError, true);
-    assert.ok(miss.content[0]!.text.includes("search"));
+    await expectToolError(
+      client,
+      "browse",
+      { id: USER, msg_id: "NOPE", mode: "around" },
+      "search",
+    );
 
     // 探测失败 → 可操作错误（未知 id：两侧无缓存且不在白名单）
-    const unknownSession = (await client.callTool({
-      name: "get_new",
-      arguments: { id: "NO_SUCH_SESSION" },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(unknownSession.isError, true);
-    assert.ok(
-      unknownSession.content[0]!.text.includes("无法定位会话"),
+    await expectToolError(
+      client,
+      "get_new",
+      { id: "NO_SUCH_SESSION" },
+      "无法定位会话",
       "探测失败应给可操作提示",
     );
 
@@ -1292,13 +1298,11 @@ test("M3-8 单聊读取面：get_new 水位/search/browse/get_info 走 c2c 缓�
     assert.equal(chatInfo.id, USER);
     assert.equal(chatInfo.user!.msg_count, 2);
     // 单聊传 member_id 无意义 → 可操作错误
-    const roster = (await client.callTool({
-      name: "get_info",
-      arguments: { id: USER, member_id: "NOT_A_GROUP_MEMBER" },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(roster.isError, true);
-    assert.ok(
-      roster.content[0]!.text.includes("没有群成员名册"),
+    await expectToolError(
+      client,
+      "get_info",
+      { id: USER, member_id: "NOT_A_GROUP_MEMBER" },
+      "没有群成员名册",
       "get_info 单聊传 member_id 应报可操作错误",
     );
 
@@ -1356,19 +1360,15 @@ test("M3-9 ID 缩写：输出唯一前缀缩写；入参缩写/全量皆反解�
     assert.equal(full.id, ABBR_GROUP, "输出恒为缩写形态");
 
     // 歧义缩写 → 可操作报错（两个 OPENID_ALPHA_12345* 共享该前缀）
-    const ambiguous = (await client.callTool({
-      name: "get_new",
-      arguments: { id: "OPENID_ALPHA_12345" },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
-    assert.equal(ambiguous.isError, true);
-    assert.ok(
-      ambiguous.content[0]!.text.includes("歧义"),
+    // 歧义缩写 → 可操作报错（两个 OPENID_ALPHA_12345* 共享该前缀）
+    const ambiguousText = await expectToolError(
+      client,
+      "get_new",
+      { id: "OPENID_ALPHA_12345" },
+      "歧义",
       "歧义缩写报可操作错误",
     );
-    assert.ok(
-      ambiguous.content[0]!.text.includes("2 个已知 id"),
-      "错误列出歧义候选数",
-    );
+    assert.ok(ambiguousText.includes("2 个已知 id"), "错误列出歧义候选数");
   } finally {
     await closeMcpClient(client);
     await fx.close();
