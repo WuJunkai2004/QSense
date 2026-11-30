@@ -65,7 +65,11 @@ export interface WaitResponse {
   }>;
 }
 
-const TIMEOUT_RESPONSE: WaitResponse = { timeout: true, events: [], unread: [] };
+const TIMEOUT_RESPONSE: WaitResponse = {
+  timeout: true,
+  events: [],
+  unread: [],
+};
 export { TIMEOUT_RESPONSE };
 
 // ---------------------------------------------------------------------------
@@ -139,7 +143,9 @@ export function validateWaitBody(raw: WaitBodyWire): WaitBody {
     if (rawFilter.length === 0 || rawFilter.length > MAX_FILTER_TERMS) {
       throw new Error(`请求体.filter：数组长度须在 1-${MAX_FILTER_TERMS}`);
     }
-    filter = rawFilter.map((t, i) => validateFilterTerm(t, `请求体.filter[${i}]`));
+    filter = rawFilter.map((t, i) =>
+      validateFilterTerm(t, `请求体.filter[${i}]`),
+    );
   } else {
     filter = [validateFilterTerm(rawFilter, "请求体.filter")];
   }
@@ -222,7 +228,9 @@ const MAX_WAITERS_PER_BOT = 4;
 /** 每 bot 并发 waiter 超上限（路由转 429） */
 export class WaitCapError extends Error {
   constructor(botId: string, cap: number) {
-    super(`waiter 并发超上限（${cap}）：请复用挂起的请求或先等它们返回。bot=${botId}`);
+    super(
+      `waiter 并发超上限（${cap}）：请复用挂起的请求或先等它们返回。bot=${botId}`,
+    );
   }
 }
 
@@ -262,7 +270,10 @@ export class WaitHub {
           : existing.atMe === undefined || facts.atMe === undefined
             ? undefined
             : false;
-      existing.mentionCount = Math.max(existing.mentionCount, facts.mentionCount);
+      existing.mentionCount = Math.max(
+        existing.mentionCount,
+        facts.mentionCount,
+      );
       existing.authors.add(facts.authorOpenid);
       return;
     }
@@ -339,6 +350,36 @@ export class WaitHub {
     }
     clearTimeout(waiter.timer);
     waiter.resolve(response);
+  }
+
+  /**
+   * 过滤器 id 反解（与 MCP 工具面同口径）：sessions/authors 支持全量 id 或其唯一
+   * 前缀缩写——工具输出给模型的是缩写，而匹配是对全量 id 的 includes()，缩写若
+   * 不反解会静默不命中。精确命中直通；唯一前缀展开；歧义抛错（路由映射 400 列
+   * 候选）；无命中透传（未知 id 本就不命中任何事件，保持既有静默语义）。
+   */
+  resolveFilters(botId: string, filters: WaitFilter[]): WaitFilter[] {
+    const idx = this.deps.repo.abbrIndexOf(botId);
+    const resolveOne = (what: string, raw: string): string => {
+      if (idx.hasExact(raw)) return raw;
+      const hits = idx.byPrefix(raw);
+      if (hits.length === 1) return hits[0]!;
+      if (hits.length > 1) {
+        throw new Error(
+          `${what} "${raw}" 是歧义缩写（匹配到 ${hits.length} 个已知 id）：请传更长前缀或全量 id。`,
+        );
+      }
+      return raw;
+    };
+    return filters.map((f) => ({
+      ...f,
+      ...(f.sessions !== undefined
+        ? { sessions: f.sessions.map((s) => resolveOne("sessions id", s)) }
+        : {}),
+      ...(f.authors !== undefined
+        ? { authors: f.authors.map((a) => resolveOne("authors id", a)) }
+        : {}),
+    }));
   }
 
   /**

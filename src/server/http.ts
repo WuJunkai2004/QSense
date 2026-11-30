@@ -156,10 +156,7 @@ export function buildServer(deps: ServerDeps) {
         return;
       }
       // 每 bot MCP 开关（WebUI「MCP 访问」）：关闭后该 token 的所有请求一律拒绝
-      if (
-        deps.registry !== undefined &&
-        !deps.registry.mcpEnabledOf(botId)
-      ) {
+      if (deps.registry !== undefined && !deps.registry.mcpEnabledOf(botId)) {
         reply.code(403).send({
           jsonrpc: "2.0",
           error: {
@@ -273,8 +270,7 @@ export function buildServer(deps: ServerDeps) {
       return reply.code(501).send({ error: "/wait 未装配。" });
     }
     const bearer = bearerOf(req.headers.authorization);
-    const botId =
-      bearer === null ? null : deps.registry.appIdByToken(bearer);
+    const botId = bearer === null ? null : deps.registry.appIdByToken(bearer);
     if (botId === null) {
       return reply.code(401).send({
         error:
@@ -294,6 +290,11 @@ export function buildServer(deps: ServerDeps) {
         throw new Error(formatZodIssues(gate.error, "请求体"));
       }
       parsed = validateWaitBody(gate.data);
+      // 过滤器缩写反解（与 MCP 工具面同口径）：歧义缩写 400 列候选
+      parsed = {
+        ...parsed,
+        filter: deps.wait.resolveFilters(botId, parsed.filter),
+      };
     } catch (e) {
       return reply
         .code(400)

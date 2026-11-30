@@ -151,9 +151,7 @@ export class Sender {
   } {
     const net = this.deps.transportFor?.(botId);
     if (net === undefined) {
-      throw new Error(
-        "发送功能未装配：服务端未装配平台传输（写工具面关闭）。",
-      );
+      throw new Error("发送功能未装配：服务端未装配平台传输（写工具面关闭）。");
     }
     const caps = this.deps.capsFor?.(botId);
     const missing: string[] = [];
@@ -345,7 +343,11 @@ export class Sender {
           quoteMsgId: quote ? replyMsgId : undefined,
           media: mediaWire,
         });
-        this.deps.repo.updateSendStatus(reservation, "sent", receipt.providerMsgId);
+        this.deps.repo.updateSendStatus(
+          reservation,
+          "sent",
+          receipt.providerMsgId,
+        );
         this.recordOutgoing(
           botId,
           kind,
@@ -382,7 +384,9 @@ export class Sender {
             status: "pending_audit",
             channel: "passive",
             msg_seq: seq,
-            detail: sem.describe?.(err) ?? t("send_audit_pending", { code: biz ?? 0 }),
+            detail:
+              sem.describe?.(err) ??
+              t("send_audit_pending", { code: biz ?? 0 }),
           };
         }
         this.deps.repo.updateSendStatus(
@@ -421,7 +425,9 @@ export class Sender {
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
       if (extractBizCode(err) !== null)
-        throw new Error(describeSendError(err, this.deps.sendErrorFor?.(botId)));
+        throw new Error(
+          describeSendError(err, this.deps.sendErrorFor?.(botId)),
+        );
       throw err;
     }
   }
@@ -472,7 +478,9 @@ export class Sender {
       status: "reserved",
     });
     const mediaWire: MediaWire | undefined =
-      media !== undefined ? { kind: media.kind, handle: media.handle } : undefined;
+      media !== undefined
+        ? { kind: media.kind, handle: media.handle }
+        : undefined;
     try {
       const receipt = await this.transport(botId).proactive({
         botId,
@@ -520,7 +528,8 @@ export class Sender {
         return {
           status: "pending_audit",
           channel: "proactive",
-          detail: sem.describe?.(err) ?? t("send_audit_pending", { code: biz ?? 0 }),
+          detail:
+            sem.describe?.(err) ?? t("send_audit_pending", { code: biz ?? 0 }),
         };
       }
       repo.updateSendStatus(reservation, "failed", undefined, biz ?? undefined);
@@ -544,9 +553,10 @@ export class Sender {
   static #LEGACY_AT_RE = /<@([A-Za-z0-9]+)>/g;
 
   /**
-   * 出站 AT 翻译（群聊限定）：`<@openid>` → `<qqbot-at-user id="openid"/>`。
-   * 只有命中该群成员名册（members 关系事实，消息流自建）的 openid 才替换——
-   * 正文里的字面量或陌生 id 原样保留，宁可发纯文本也不误升级 markdown。
+   * 出站 AT 翻译（群聊限定）：`<@成员id>` → `<qqbot-at-user id="全量 openid"/>`。
+   * 候选先精确命中该群成员名册（members 关系事实，消息流自建）；未命中再按「唯一
+   * 前缀缩写」在名册内反解（工具输出给模型的是全体已知 id 的统一偶数前缀缩写）。
+   * 歧义或陌生 id 一律原样保留——宁可发纯文本也不误升级 markdown / 误指他人。
    * 有替换（或显式直写新格式标签）才升级 markdown，纯文本通道 AT 不渲染。
    */
   #translateLegacyAt(botId: string, groupOpenid: string, text: string): string {
@@ -560,12 +570,28 @@ export class Sender {
     const members = this.deps.repo.groupMemberIds(botId, groupOpenid);
     let out = text;
     let hit = false;
-    for (const id of candidates) {
-      if (!members.has(id)) continue;
-      out = out.replaceAll(`<@${id}>`, `<qqbot-at-user id="${id}"/>`);
+    for (const cand of candidates) {
+      const id = this.#resolveMemberId(botId, cand, members);
+      if (id === undefined) continue;
+      out = out.replaceAll(`<@${cand}>`, `<qqbot-at-user id="${id}"/>`);
       hit = true;
     }
     return hit ? out : text;
+  }
+
+  /** AT 候选 → 成员全量 id：精确命中直通；否则唯一前缀缩写在名册内反解；
+   *  歧义/陌生 → undefined（原样保留）。范围限定名册：AT 只对成员生效，缩写反解同口径。 */
+  #resolveMemberId(
+    botId: string,
+    cand: string,
+    members: Set<string>,
+  ): string | undefined {
+    if (members.has(cand)) return cand;
+    const rosterHits = this.deps.repo
+      .abbrIndexOf(botId)
+      .byPrefix(cand)
+      .filter((id) => members.has(id));
+    return rosterHits.length === 1 ? rosterHits[0] : undefined;
   }
 
   async sendAuto(
@@ -582,9 +608,7 @@ export class Sender {
     const rendered =
       kind === "group" ? this.#translateLegacyAt(botId, targetId, text) : text;
     const asMarkdown =
-      markdown ||
-      rendered !== text ||
-      Sender.#OUTBOUND_AT_RE.test(rendered);
+      markdown || rendered !== text || Sender.#OUTBOUND_AT_RE.test(rendered);
     const { bindMsgId, quote } = this.resolveChannel(
       botId,
       kind,
@@ -708,9 +732,22 @@ export class Sender {
       mediaType,
       file_info_len: handle.length,
     });
-    const media: OutgoingMedia = { kind: mediaType, handle, label: labelOf(mediaType) };
+    const media: OutgoingMedia = {
+      kind: mediaType,
+      handle,
+      label: labelOf(mediaType),
+    };
     if (bindMsgId !== undefined) {
-      return this.reply(botId, targetId, bindMsgId, text, false, quote, media, kind);
+      return this.reply(
+        botId,
+        targetId,
+        bindMsgId,
+        text,
+        false,
+        quote,
+        media,
+        kind,
+      );
     }
     return this.proactive(botId, targetId, text, quoteMsgId, media, kind);
   }

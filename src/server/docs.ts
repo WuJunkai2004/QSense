@@ -105,6 +105,9 @@ Content-Type: application/json
 | \`authors\` | string[] ≤50 | 作者 openid 白名单（**此人无论在哪个会话发言都命中**） |
 | \`mention\` | true | 「有人在找我」：群里 @本bot，或任何私聊消息 |
 
+⚠️ **id 形态**：\`sessions\`/\`authors\` 里的 id 支持全量 openid 或其**唯一前缀缩写**（与
+工具输出一致，服务端自动反解）；歧义缩写报 400 并列候选。
+
 ⚠️ **sessions 与 authors 的区别**：\`{"sessions":["某人的openid"]}\` 只命中「与该人的
 **私聊会话**」里的消息——他在群里的发言属于另一个会话，**不会**命中；想「他到处发言
 都叫我」请用 \`authors\`。

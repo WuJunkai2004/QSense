@@ -17,6 +17,7 @@ import {
   type MsgScope,
 } from "@qsense/connector-sdk";
 import type { Logger } from "../utils/logger";
+import { IdAbbrIndex } from "../utils/idabbr";
 import type { TtsConfig } from "../tts";
 import type { DB } from "./db";
 
@@ -211,6 +212,9 @@ export class Repo {
   /** 坏档可观测（quote_json 等）：默认静默（测试零依赖），生产由 index 注入引擎 logger */
   private readonly log: Logger;
 
+  /** ID 缩写索引缓存（per-bot；写路径 markAbbrDirty 失效，见 abbrIndexOf） */
+  private readonly abbrCache = new Map<string, IdAbbrIndex>();
+
   // —— 热路径 stmt（构造器缓存；泛型第二参=行类型，读取端零盲转型） ——
   private readonly insertMsgStmt: Database.Statement<[InsertMsgParams]>;
   private readonly insertRecordStmt: Database.Statement<[InsertRecordParams]>;
@@ -296,6 +300,23 @@ export class Repo {
     [string, string | null, number | null, number]
   >;
   private readonly incrQuotaStmt: Database.Statement<[string, string, string]>;
+  // —— ID 缩写宇宙（低频重建面：只在缩写索引失效后的一次性查询中执行） ——
+  private readonly userIdsStmt: Database.Statement<
+    [string],
+    { openid: string }
+  >;
+  private readonly memberUserIdsStmt: Database.Statement<
+    [string],
+    { member_openid: string }
+  >;
+  private readonly groupIdsStmt: Database.Statement<
+    [string],
+    { group_openid: string }
+  >;
+  private readonly sessionIdsStmt: Database.Statement<
+    [string],
+    { session_id: string }
+  >;
 
   constructor(
     private readonly db: DB,
@@ -373,7 +394,10 @@ export class Repo {
       WHERE bot_id = ? AND scope = ? AND scope_id = ? AND (? IS NULL OR rowid < ?)
       ORDER BY rowid DESC LIMIT ?
     `);
-    this.ftsStmt = db.prepare<[string, string, string, string, number], MsgRow>(`
+    this.ftsStmt = db.prepare<
+      [string, string, string, string, number],
+      MsgRow
+    >(`
       SELECT m.rowid AS rid, m.* FROM messages_fts f
       JOIN messages m ON m.rowid = f.rowid
       WHERE messages_fts MATCH ? AND m.bot_id = ? AND m.scope = ? AND m.scope_id = ?
@@ -398,7 +422,11 @@ export class Repo {
     // 引用 enrich（ingest + 读取懒补共用）：msg_idx 锚 → 被引消息身份
     this.msgIdxStmt = db.prepare<
       [string, string, string, string],
-      { author_openid: string | null; msg_id: string; author_name: string | null }
+      {
+        author_openid: string | null;
+        msg_id: string;
+        author_name: string | null;
+      }
     >(
       "SELECT author_openid, msg_id, author_name FROM messages WHERE bot_id = ? AND scope = ? AND scope_id = ? AND msg_idx = ? ORDER BY rowid DESC LIMIT 1",
     );
@@ -478,6 +506,17 @@ export class Repo {
       INSERT INTO quota_daily(bot_id, target_openid, date, proactive_count) VALUES (?, ?, ?, 1)
       ON CONFLICT(bot_id, target_openid, date) DO UPDATE SET proactive_count = proactive_count + 1
     `);
+    this.userIdsStmt = db.prepare("SELECT openid FROM users WHERE bot_id = ?");
+    // members 同一人可入多群（PK 三列），按 bot 取成员需 DISTINCT
+    this.memberUserIdsStmt = db.prepare(
+      "SELECT DISTINCT member_openid FROM members WHERE bot_id = ?",
+    );
+    this.groupIdsStmt = db.prepare(
+      "SELECT group_openid FROM groups WHERE bot_id = ?",
+    );
+    this.sessionIdsStmt = db.prepare(
+      "SELECT session_id FROM sessions WHERE bot_id = ?",
+    );
   }
 
   // —— 消息入库 ——
@@ -490,6 +529,7 @@ export class Repo {
    */
   saveMessage(m: NormalizedMessage): boolean {
     const run = this.db.transaction(() => {
+      this.markAbbrDirty(m.botId); // 新作者/成员/会话可能入场，缩写宇宙待重建
       let quote = m.quote;
       if (
         quote !== null &&
@@ -590,6 +630,7 @@ export class Repo {
     ts: number;
     authorName: string | null;
   }): boolean {
+    this.markAbbrDirty(p.botId); // 外发目标会话可能首次入场
     const info = this.insertMsgStmt.run({
       bot_id: p.botId,
       scope: p.scope,
@@ -706,6 +747,7 @@ export class Repo {
   }
 
   addGroup(botId: string, groupOpenid: string): void {
+    this.markAbbrDirty(botId);
     this.upsertGroupStmt.run({
       bot_id: botId,
       group_openid: groupOpenid,
@@ -721,6 +763,7 @@ export class Repo {
     groupOpenid: string,
     fullMsgEnabled: 0 | 1 | null,
   ): void {
+    this.markAbbrDirty(botId);
     this.ensureGroupStmt.run({
       bot_id: botId,
       group_openid: groupOpenid,
@@ -732,6 +775,7 @@ export class Repo {
 
   /** GROUP_MSG_RECEIVE / GROUP_MSG_REJECT：全量消息开关状态 */
   setGroupSwitch(botId: string, groupOpenid: string, enabled: boolean): void {
+    this.markAbbrDirty(botId);
     this.setGroupSwitchStmt.run({
       bot_id: botId,
       group_openid: groupOpenid,
@@ -743,11 +787,13 @@ export class Repo {
 
   /** GROUP_DEL_ROBOT：被移出群 → 注册表失效（缓存历史保留，名册独立存在） */
   removeGroup(botId: string, groupOpenid: string): void {
+    this.markAbbrDirty(botId);
     this.deleteGroupStmt.run(botId, groupOpenid);
   }
 
   /** C2C_MSG_RECEIVE / C2C_MSG_REJECT：用户级"允许主动发送"开关（kv 存储） */
   setC2cSwitch(botId: string, userOpenid: string, enabled: boolean): void {
+    this.markAbbrDirty(botId);
     this.kvSetStmt.run(
       `c2c:switch:${botId}:${userOpenid}`,
       enabled ? "1" : "0",
@@ -889,15 +935,47 @@ export class Repo {
     return new Set(rows.map((r) => r.member_openid));
   }
 
+  // —— ID 缩写索引（工具输出压缩面 / 入参反解源，见 utils/idabbr.ts） ——
+
+  /**
+   * 全体已知 id（users+members+groups+sessions 四表并集，per-bot）：缩写唯一性的判定
+   * 宇宙。members 理论上是 users 的子集（成员只来自消息作者入库），并集查询保结构性兜底。
+   */
+  private listKnownIds(botId: string): string[] {
+    const ids = new Set<string>();
+    for (const r of this.userIdsStmt.all(botId)) ids.add(r.openid);
+    for (const r of this.memberUserIdsStmt.all(botId)) ids.add(r.member_openid);
+    for (const r of this.groupIdsStmt.all(botId)) ids.add(r.group_openid);
+    for (const r of this.sessionIdsStmt.all(botId)) ids.add(r.session_id);
+    return [...ids];
+  }
+
+  /**
+   * ID 缩写索引（per-bot 缓存）：缩写唯一性是相对「当前已知 id 集合」的时点性质，
+   * 不持久化缩写表——全部可能引入/移除 id 的写入路径经 markAbbrDirty 失效，
+   * 下次使用时重建（排序+相邻 LCP，10 万 id 约 20ms，且重建频率=新 id 入场频率，
+   * 稳态工具调用 O(1) 命中且零 SQL）。
+   */
+  abbrIndexOf(botId: string): IdAbbrIndex {
+    const hit = this.abbrCache.get(botId);
+    if (hit !== undefined) return hit;
+    const idx = IdAbbrIndex.build(this.listKnownIds(botId));
+    this.abbrCache.set(botId, idx);
+    return idx;
+  }
+
+  /** 缩写索引失效（ID 宇宙可能变化的所有写入路径调用） */
+  private markAbbrDirty(botId: string): void {
+    this.abbrCache.delete(botId);
+  }
+
   // —— 会话列表（agent 视角，群/私聊统一） ——
 
   /**
    * 会话列表（统一群/私聊）：群侧由注册表驱动，单聊侧由消息聚合自建。
    * 未读 = 已读水位之后的行数；无水位 = 全部算未读。
    */
-  listConversations(
-    botId: string,
-  ): Array<{
+  listConversations(botId: string): Array<{
     scope: MsgScope;
     scopeId: string;
     unread: number;
@@ -954,13 +1032,7 @@ export class Repo {
     afterRowid: number,
     limit: number,
   ): MsgRow[] {
-    return this.afterStmt.all(
-      botId,
-      scope,
-      scopeId,
-      afterRowid,
-      limit,
-    );
+    return this.afterStmt.all(botId, scope, scopeId, afterRowid, limit);
   }
 
   /** 锚点定位（browse/get_media/get_records 共用） */
@@ -1005,15 +1077,7 @@ export class Repo {
     rowid: number,
     limit: number,
   ): MsgRow[] {
-    return this.beforeTsStmt.all(
-      botId,
-      scope,
-      scopeId,
-      ts,
-      ts,
-      rowid,
-      limit,
-    );
+    return this.beforeTsStmt.all(botId, scope, scopeId, ts, ts, rowid, limit);
   }
 
   browseAfter(
@@ -1024,15 +1088,7 @@ export class Repo {
     rowid: number,
     limit: number,
   ): MsgRow[] {
-    return this.afterTsStmt.all(
-      botId,
-      scope,
-      scopeId,
-      ts,
-      ts,
-      rowid,
-      limit,
-    );
+    return this.afterTsStmt.all(botId, scope, scopeId, ts, ts, rowid, limit);
   }
 
   browseLatest(
@@ -1079,13 +1135,7 @@ export class Repo {
     if ([...q].length >= 3) {
       try {
         const phrase = `"${q.replace(/"/g, '""')}"`;
-        return this.ftsStmt.all(
-          phrase,
-          botId,
-          scope,
-          scopeId,
-          limit,
-        );
+        return this.ftsStmt.all(phrase, botId, scope, scopeId, limit);
       } catch {
         // FTS 语法问题 → LIKE 兜底
       }
@@ -1138,8 +1188,7 @@ export class Repo {
         (a, b) => (a.ts ?? 0) - (b.ts ?? 0) || a.rid - b.rid,
       ),
       hasMore:
-        beforeFetched.length > beforeLimit ||
-        afterFetched.length > afterLimit,
+        beforeFetched.length > beforeLimit || afterFetched.length > afterLimit,
     };
   }
 
@@ -1214,6 +1263,7 @@ export class Repo {
     botId: string,
     groupOpenid: string,
   ): { messages: number; members: number; groups: number; cursors: number } {
+    this.markAbbrDirty(botId); // 名册/注册表清空，缩写宇宙待重建
     const run = this.db.transaction(() => ({
       messages: this.db
         .prepare(
@@ -1232,9 +1282,7 @@ export class Repo {
         .prepare("DELETE FROM groups WHERE bot_id = ? AND group_openid = ?")
         .run(botId, groupOpenid).changes,
       cursors: this.db
-        .prepare<[string]>(
-          "DELETE FROM kv WHERE k = ?",
-        )
+        .prepare<[string]>("DELETE FROM kv WHERE k = ?")
         .run(`cursor:${botId}:${groupOpenid}`).changes,
     }));
     const r = run();
@@ -1278,12 +1326,12 @@ export class Repo {
   /** 下一个 msg_seq：账本内单调递增（含 failed 行，保证不复用官方可能已受理的序号） */
   nextMsgSeq(botId: string, replyMsgId: string): number {
     return (
-      this.db
+      (this.db
         .prepare<[string, string], { m: number }>(
           "SELECT COALESCE(MAX(msg_seq), 0) AS m FROM sends WHERE bot_id = ? AND kind = 'passive' AND reply_msg_id = ?",
         )
-        .get(botId, replyMsgId)?.m ?? 0
-    ) + 1;
+        .get(botId, replyMsgId)?.m ?? 0) + 1
+    );
   }
 
   /** 预订账本行（reservation 先行）：返回 rowid */
