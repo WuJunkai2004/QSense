@@ -8,14 +8,14 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 - **多平台解耦已完成**：P0 契约 SDK → P1 QQ 收口 → P2 分仓声明制 → P3 存储中立化（迁移 v12）→ P3.5 Telegram 试金石（真机双平台闭环）→ P5 契约 v2（parser 下沉插件、ingest 表驱动）+ 配置 toml 化（迁移 v13，env/`.env` 全面退役）。
 - **P4 微信 connector 已落地并真机验收（实验性；2026-11-24 收发段全通）**：`packages/connector-weixin`——iLink bot API 长轮询 + 扫码配对 + CDN 加密媒体，零运行时依赖，协议参照 `@tencent-weixin/openclaw-weixin` 2.4.10 解包自研（不用包本体）。配对握手、收发主链路、媒体双链路（入站解密内联 / 出站 CDN 直传）、发送路由 caps 收口均已实测通过。见「分仓拓扑」与「微信 iLink 协议关键事实」。
 - **B⁺ T6 类型系统改造完成（2026-11-25）**：零 unknown / 零万能字典 / 零 object（audit 三类恒 0），控制反转落地（SDK 工厂闭包 + JSON 文本跨界），SDK_VERSION 2.4.0；设计权威见 `types.md`，纪律见下文「类型系统纪律」。
-- 测试基线 **291/291**（`npm test` = 主仓 + 三个连接器包 test/ 聚合，零真实网络依赖）。改完必跑。
+- 测试基线 **298/298**（`npm test` = 主仓 + 三个连接器包 test/ 聚合，零真实网络依赖）。改完必跑。
 
 ## 硬约束（违反即返工）
 
 1. **数据源头只允许官方 API**（QQ：q.qq.com / bot.q.qq.com / api.bot.qq.com；Telegram：api.telegram.org；微信：iLink bot API `ilinkai.weixin.qq.com` + 扫码应答下发的账号入口 + 媒体 CDN `novac2c.cdn.weixin.qq.com`）。严禁引入 NapCat / LLOneBot / Lagrange / OpenShamrock 或任何注入客户端的协议端；微信同样**不得**使用 openclaw-weixin 包本体、**不得**桥接 OneBot 微信实现（只作协议说明书自研）。全链路合规是本项目卖点和生存底线。
 2. **交付形态必须是 MCP Server**（Streamable HTTP + Bearer），常驻服务；不是 OpenCode 插件，不是 CLI。
 3. 事件接入**固定使用官方 WebSocket Gateway**（QQ，出站长连接，无需公网IP/域名/TLS；Resume 自动补发断线遗漏事件），**不使用 webhook 通道**；Telegram 用 getUpdates 长轮询；微信用 getupdates 长轮询（`get_updates_buf` 游标经 StatePort 持久化，断线续拉）。接入器与 MCP 同进程。
-4. 写操作（send/send_media/recall，request_upload 上传协商同门禁）**默认关闭**：总开关在 kv `settings:runtime`，群白名单在 bots 表 `allow_groups`，经 WebUI 设置页管理、即时落库生效；写工具必须硬拒绝未授权请求。sendAuto 群聊自动把 `<@openid>` 翻译为出站格式 `<qqbot-at-user id="…"/>` 并升级 markdown（msg_type=2）——仅命中 members 名册的 openid 才替换；`<@everyone>` 不自动翻译（需管理员+每日 1 次）。
+4. 写操作（send/send_media/recall，request_upload 上传协商同门禁）**默认关闭**：总开关在 kv `settings:runtime`，群白名单在 bots 表 `allow_groups`，经 WebUI 设置页管理、即时落库生效；写工具必须硬拒绝未授权请求。sendAuto 群聊自动把 `<@openid>` 翻译为出站格式 `<qqbot-at-user id="…"/>` 并升级 markdown（msg_type=2）——仅命中 members 名册的 openid（含其唯一前缀缩写，名册内反解）才替换；`<@everyone>` 不自动翻译（需管理员+每日 1 次）。
 5. **工具面 = 基座恒定 12 + 本平台声明扩展**（QQ=+1 `quota`）。基座名单见 `src/tools/defs.ts`；平台扩展工具由连接器插件声明，per-session ToolRouter 按 `bots.platform` 聚合——每个 bot 只含自己平台的扩展（Telegram / 微信 bot=12 无 quota，QQ bot=13）；跨平台调用报归属文案。`POST /register`、`POST /wait`、`GET /docs` 是 HTTP 管理/唤醒/文档面，**不是 MCP 工具**（不进 listTools 断言）。整群删除只在 WebUI（`DELETE /ui/api/groups/:openid`，防消息注入诱导 agent 删数据）；注册是管理面操作，**不要**把删除或注册以任何理由加回工具面。
 6. 用户身份只有 open_id（bot 维度隔离，不可逆），**禁止**尝试获取/存储真实QQ号 / 微信号（微信侧只有 iLink 用户 id）；所有缓存表主键含 `bot_id`。
 
@@ -26,6 +26,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 - **注入面 = `PluginContext`（v3 = HostApi + NetKit）**：core 每 bot 造一份（`src/connectors/host.ts`）——`log` 分域、`state` 走 kv（物理键 `connector:{platform}:{botId}:{key}`，值=JSON 文本）、`ingest` = core 管线、`reportStatus` = 状态聚合、`net` = 协议无关传输机械（http/longPoll/throttle/materialize/sniffMime/backoff/sleep/now）。插件只经此面触达宿主：DB/repo/sender/fastify 在类型上不可达。**例外（如实记录）**：QQ 数据面由官方 SDK 自管 WS/发送/token，NetKit 只用于 `/gateway` 与扫码控制面；微信/Telegram 数据面全部走 `ctx.net`。
 - **上行唯一出口 = `host.ingest`**：插件 `normalize`（契约 v2 必备声明）产出成品 `NormalizedMessage` → 信封盖 `platform` 章 → ingest 表驱动按 `payload.platform` 路由 → 通用消息级去重（键=bot:scope:scopeId:msgId）→ 入库 + 效应落地。**新平台 core 零改动进场**。
 - **会话侧别权威 = sessions 注册表**（v12）：ingest 入库/开关事件即登记 `(bot_id, session_id) → kind`；`detectSessionKind` 注册表先行、缓存/开关探测降级为兜底——不依赖「群 openid 与用户 openid 命名空间互斥」这一 QQ 保证。
+- **用户/群 id 工具输出 = 唯一前缀缩写**（2026-11-30）：全体已知 id（per-bot 的 users+members+groups+sessions 四表并集）在最短**偶数**前缀 2n 下唯一（git short-hash 同型：排序+相邻 LCP 现算，`src/utils/idabbr.ts`；repo `abbrIndexOf` 脏标记缓存，全部 ID 写入路径失效）。工具输出（author.id / conversations[].id / member_id / mentions 等）给缩写，入参（会话 id / member_id / `<@id>` / `/wait` 过滤器）缩写与全量双形态，core 内反解：精确命中直通 → 唯一前缀展开 → 歧义报可操作错误 → 无命中透传（交既有业务检查报错）；消息 id 不参与缩写；平台插件全程只见全量 id（core 内闭环，零改动）。
 - **发送器不变量**（`src/sender/`，策略半在 core、传输半在插件）：
   - `sendAuto` 被动优先自动路由：窗内可绑消息（群 5min/5次、单聊 60min/4次，跳过自发补记行）→ 被动回复免额度免审；否则主动消息过令牌桶 + 每群每日 1000 条记账。返回 `channel: passive|proactive`。
   - msg_seq 幂等：先 INSERT `sends(status=reserved, payload_hash)`，成功置 sent；同 `reply_msg_id+msg_seq` 重放返回首次结果。
@@ -159,7 +160,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 
 ```bash
 npm run build      # tsc --noEmit + esbuild 四构建（改代码后先跑这个）
-npm test           # 292 用例全量（主仓 + 三个连接器包 test/ 聚合）
+npm test           # 298 用例全量（主仓 + 三个连接器包 test/ 聚合）
 npm test --workspace packages/connector-weixin   # 单包独立测试（qq/tg/wx 同）
 node scripts/type-audit.mts   # 类型审计：any/unknown/万能字典/object/as 五类计数（前三类目标恒 0）
 npm start          # 起服务（读 config.toml，自动连官方 WS 网关；默认 127.0.0.1:8787）
