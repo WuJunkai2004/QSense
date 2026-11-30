@@ -4,9 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  assertNormalizedInbound,
-} from "@qsense/connector-sdk";
+import { assertNormalizedInbound } from "@qsense/connector-testkit";
 import {
   MessageItemType,
   MessageType,
