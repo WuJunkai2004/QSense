@@ -10,7 +10,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { CallToolRequest } from "@modelcontextprotocol/sdk/types.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ConnectorRegistry, type NormalizedAttachment } from "@qsense/connector-sdk";
+import {
+  ConnectorRegistry,
+  type NormalizedAttachment,
+} from "@qsense/connector-sdk";
 import { createQqConnector } from "@qsense/connector-qq";
 import { createTelegramConnector } from "@qsense/connector-telegram";
 import { buildServer } from "../src/server/http";
@@ -44,11 +47,24 @@ interface SetupOpts {
   hangSend?: boolean;
   /** 额外注册 telegram 平台（插件 + bot）：跨平台工具过滤用例用 */
   telegramBot?: boolean;
+  /** 长 openid 模式：种子换真实长度 id（ID 缩写输出/反解用例用） */
+  longIds?: boolean;
 }
 
 async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
   const t = makeTestDb("qqbot-m3-test-");
   const { db, repo } = t;
+
+  // 长 openid 模式（ID 缩写用例）：群/作者换真实长度 id——
+  // 两个 OPENID_ALPHA_12345* 共享 18 字前缀 → 全局 2n=20，缩写 ≠ 全量
+  const group = opts.longIds === true ? "GROUPCHAT_LONG_PREFIX_AAA" : GROUP;
+  const longAuthors: Record<string, string> = {
+    U_A: "OPENID_ALPHA_12345678",
+    U_B: "OPENID_ALPHA_12345XYZ",
+    U_C: "OPENID_BETA_7777",
+  };
+  const authorOf = (short: string): string =>
+    opts.longIds === true ? (longAuthors[short] ?? short) : short;
 
   // 种子数据：2 群 + 3 成员 + 5 条消息（含合并转发展开文本）
   const seed = [
@@ -97,9 +113,9 @@ async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
     saveTestMessage(repo, {
       botId: "10001",
       scope: "group",
-      scopeId: GROUP,
+      scopeId: group,
       msgId: s.msgId,
-      authorOpenid: s.author,
+      authorOpenid: authorOf(s.author),
       authorName: s.name,
       authorRole: s.role,
       ts: Date.now() - s.ageH * 3600 * 1000,
@@ -108,7 +124,7 @@ async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
       rawJson: JSON.stringify({ id: s.msgId }),
     });
   }
-  repo.setGroupSwitch("10001", GROUP, true);
+  repo.setGroupSwitch("10001", group, true);
   repo.addGroup("10001", "GROUP_OPENID_G2");
 
   // admin token 现场生成即可（本文件只测 401，不需要有效值）；bot 注册入表，
@@ -119,7 +135,7 @@ async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
   await registry.add({
     credentials: { appid: "10001", secret: "s" },
     name: "t",
-    allowGroups: [GROUP],
+    allowGroups: [group],
   });
   const agentToken = registry.rotateToken("10001");
 
@@ -145,24 +161,23 @@ async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
       log: createLogger("error"),
       repo,
       bots: registry,
-      transportFor: () =>
-        ({
-          reply: async () => {
-            await gate;
-            return { providerMsgId: "PROVIDER_HUNG" };
-          },
-          proactive: async () => {
-            await gate;
-            return { providerMsgId: "PROVIDER_HUNG" };
-          },
-          recall: async () => {
-            await gate;
-          },
-          uploadMedia: async () => {
-            await gate;
-            return { handle: "HANG" };
-          },
-        }) 
+      transportFor: () => ({
+        reply: async () => {
+          await gate;
+          return { providerMsgId: "PROVIDER_HUNG" };
+        },
+        proactive: async () => {
+          await gate;
+          return { providerMsgId: "PROVIDER_HUNG" };
+        },
+        recall: async () => {
+          await gate;
+        },
+        uploadMedia: async () => {
+          await gate;
+          return { handle: "HANG" };
+        },
+      }),
     });
   }
 
@@ -412,7 +427,11 @@ test("跨平台工具过滤（P5）：telegram bot 工具面无 quota，跨平�
     client = await connectClient(fx.baseUrl, fx.tgAgentToken!);
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
-    assert.equal(names.length, 12, "telegram bot 工具面 = 基座 12（无平台扩展）");
+    assert.equal(
+      names.length,
+      12,
+      "telegram bot 工具面 = 基座 12（无平台扩展）",
+    );
     assert.ok(
       !names.includes("quota"),
       "quota 是 QQ 平台扩展工具，telegram bot 不可见",
@@ -488,14 +507,17 @@ test("M3-3 闭环：会话列表 → 取新消息（拉取即已读） → 关�
     assert.equal(news3.count, 1);
     const inc = await callPayload(client, "get_new", { id: GROUP });
     assert.deepEqual(
-      (inc.messages!).map((m) => m.msg_id),
+      inc.messages!.map((m) => m.msg_id),
       ["M6"],
     );
 
     // 搜索（≥3 字走 FTS trigram 路径，见 repo.searchMessages：[...q].length >= 3）
     // "排期表" 命中 M4/M5；M1 仅含「排期」二字，短语不应命中——同时验证 FTS JOIN 真实执行
-    const search = await callPayload(client, "search", { id: GROUP, query: "排期表" });
-    const hitIds = (search.messages!).map((m) => m.msg_id);
+    const search = await callPayload(client, "search", {
+      id: GROUP,
+      query: "排期表",
+    });
+    const hitIds = search.messages!.map((m) => m.msg_id);
     assert.ok(hitIds.includes("M4"), "FTS 应命中 M4");
     assert.ok(hitIds.includes("M5"), "FTS 应命中 M5");
     assert.ok(
@@ -503,8 +525,11 @@ test("M3-3 闭环：会话列表 → 取新消息（拉取即已读） → 关�
       "短语「排期表」不应命中仅含「排期」的 M1",
     );
     // 2 字降级 LIKE 子串路径（"开会" 仅 M1）
-    const search2 = await callPayload(client, "search", { id: GROUP, query: "开会" });
-    assert.equal((search2.messages!).length, 1);
+    const search2 = await callPayload(client, "search", {
+      id: GROUP,
+      query: "开会",
+    });
+    assert.equal(search2.messages!.length, 1);
     await client.close();
   } finally {
     await fx.close();
@@ -584,7 +609,7 @@ test("M3-4 browse 锚点/前后文 / get_info 群名册 / quota / 错误可操�
       mode: "around",
       limit: 5,
     });
-    const ctxIds = (ctx.messages!).map((m) => m.msg_id);
+    const ctxIds = ctx.messages!.map((m) => m.msg_id);
     assert.deepEqual(ctxIds, ["M1", "M2", "M3", "M4", "M5"]);
     assert.equal(ctx.count, 5, "around 的 limit 是包含锚点在内的总条数");
     assert.equal(ctx.has_more, false, "两侧均已取尽");
@@ -595,7 +620,10 @@ test("M3-4 browse 锚点/前后文 / get_info 群名册 / quota / 错误可操�
       mode: "around",
       limit: 1,
     });
-    assert.deepEqual(one.messages!.map((m) => m.msg_id), ["M3"]);
+    assert.deepEqual(
+      one.messages!.map((m) => m.msg_id),
+      ["M3"],
+    );
     assert.equal(one.has_more, true, "锚点两侧仍有消息");
 
     const two = await callPayload(client, "browse", {
@@ -610,16 +638,21 @@ test("M3-4 browse 锚点/前后文 / get_info 群名册 / quota / 错误可操�
       "偶数上限优先补更早一侧",
     );
 
-    const before = await callPayload(client, "browse", { id: GROUP, msg_id: "M3", mode: "before", limit: 10 });
+    const before = await callPayload(client, "browse", {
+      id: GROUP,
+      msg_id: "M3",
+      mode: "before",
+      limit: 10,
+    });
     // before 方向按时间轴降序（新→旧，聊天回滚语义）
     assert.deepEqual(
-      (before.messages!).map((m) => m.msg_id),
+      before.messages!.map((m) => m.msg_id),
       ["M2", "M1"],
     );
 
     const latest = await callPayload(client, "browse", { id: GROUP, limit: 2 });
     assert.deepEqual(
-      (latest.messages!).map((m) => m.msg_id),
+      latest.messages!.map((m) => m.msg_id),
       ["M4", "M5"],
     );
 
@@ -804,11 +837,7 @@ test("M3-5 引用结构化（quote_json 直读）+ 信封统一：quote_msg 呈�
     );
     const q4 = msgs.find((m) => m.msg_id === "Q4")!;
     assert.equal(String(q4.content), "看看这条");
-    assert.equal(
-      q4.quote_msg!.msg_id,
-      "Q1",
-      "命中产 quote_msg",
-    );
+    assert.equal(q4.quote_msg!.msg_id, "Q1", "命中产 quote_msg");
     const q6 = msgs.find((m) => m.msg_id === "Q6")!;
     const q6quote = q6.quote_msg!;
     assert.equal(q6quote.id, "U_C");
@@ -895,7 +924,10 @@ test("M3-5b get_records：聊天记录拍平展开（users 昵称/嵌套 depth/�
     });
 
     client = await connectClient(fx.baseUrl, fx.agentToken);
-    const ok = await callPayload(client, "get_records", { id: GROUP, msg_id: "R1" });
+    const ok = await callPayload(client, "get_records", {
+      id: GROUP,
+      msg_id: "R1",
+    });
     assert.equal(ok.count, 2);
     const recs = ok.records!;
     const r0 = recs[0]!;
@@ -995,7 +1027,12 @@ test("M3-6 get_media：图像块返回（多模态）；非图片/越界/缺消�
       arguments: { id: GROUP, msg_id: "MD1", n: 1 },
     })) as {
       isError?: boolean;
-      content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+      content: Array<{
+        type: string;
+        text?: string;
+        data?: string;
+        mimeType?: string;
+      }>;
     };
     assert.equal(ok.isError, undefined);
     assert.equal(ok.content[0]!.type, "image", "首块为 MCP 图像块");
@@ -1062,13 +1099,19 @@ test("M3-6b 内联 data:URL 附件：工具输出不回显 base64 载荷（带�
       quote: {
         msgId: "MD1",
         body: "看图",
-        attachments: [{ kind: "image", url: dataUrl, content_type: "image/png" }],
+        attachments: [
+          { kind: "image", url: dataUrl, content_type: "image/png" },
+        ],
       },
       records: [],
       mentions: [],
       attachments: [
         { kind: "image", url: dataUrl, content_type: "image/png" },
-        { kind: "image", url: "https://cdn.example/b.png", content_type: "image/png" },
+        {
+          kind: "image",
+          url: "https://cdn.example/b.png",
+          content_type: "image/png",
+        },
       ],
       rawJson: "{}",
     });
@@ -1076,7 +1119,10 @@ test("M3-6b 内联 data:URL 附件：工具输出不回显 base64 载荷（带�
     const res = await callPayload(client, "browse", { id: GROUP, limit: 1 });
     const msg = res.messages![0]!;
     assert.equal(msg.msg_id, "MD2");
-    const atts = msg.attachments as Array<{ url: string; content_type: string }>;
+    const atts = msg.attachments as Array<{
+      url: string;
+      content_type: string;
+    }>;
     assert.match(
       atts[0]!.url,
       /^data:image\/png;base64,…\(内联 \d+KB，图像经 get_media 获取\)$/,
@@ -1092,7 +1138,12 @@ test("M3-6b 内联 data:URL 附件：工具输出不回显 base64 载荷（带�
       arguments: { id: GROUP, msg_id: "MD2", n: 1 },
     })) as {
       isError?: boolean;
-      content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+      content: Array<{
+        type: string;
+        text?: string;
+        data?: string;
+        mimeType?: string;
+      }>;
     };
     assert.equal(media.isError, undefined);
     assert.equal(media.content[0]!.type, "image");
@@ -1159,8 +1210,15 @@ test("M3-7 自己发的消息（direction=1 补记）author.self=true，防模�
     const self = msgs.find((m) => m.msg_id === "M_SELF")!;
     const human = msgs.find((m) => m.msg_id === "M_HUMAN")!;
     assert.equal(self.author.self, true, "自己的消息标 self");
-    assert.equal(human.author.self, undefined, "群友消息不带 self（也不带群身份）");
-    assert.ok(!("role" in human.author), "群身份不进消息流（要查走 get_info 名册）");
+    assert.equal(
+      human.author.self,
+      undefined,
+      "群友消息不带 self（也不带群身份）",
+    );
+    assert.ok(
+      !("role" in human.author),
+      "群身份不进消息流（要查走 get_info 名册）",
+    );
   } finally {
     try {
       await client?.close();
@@ -1216,9 +1274,7 @@ test("M3-8 单聊读取面：get_new 水位/search/browse/get_info 走 c2c 缓�
 
     // list_new 红点含私聊会话（unread=2）
     const fresh = await callPayload(client, "list_new", {});
-    const chat = (fresh.conversations!).find(
-      (c) => c.type === "chat",
-    )!;
+    const chat = fresh.conversations!.find((c) => c.type === "chat")!;
     assert.equal(chat.id, USER);
     assert.equal(chat.unread, 2);
 
@@ -1227,9 +1283,7 @@ test("M3-8 单聊读取面：get_new 水位/search/browse/get_info 走 c2c 缓�
     assert.equal(first.count, 2);
     const again = await callPayload(client, "get_new", { id: USER });
     assert.equal(again.count, 0, "水位已推进，重拉为空");
-    const c2 = (first.messages!).find(
-      (m) => m.msg_id === "C2",
-    )!;
+    const c2 = first.messages!.find((m) => m.msg_id === "C2")!;
     assert.equal(String(c2.content), "单聊里引用一下", "单聊引用同样摘除内联");
     const c2quote = c2.quote_msg!;
     assert.equal(c2quote.msg_id, "C1");
@@ -1237,21 +1291,26 @@ test("M3-8 单聊读取面：get_new 水位/search/browse/get_info 走 c2c 缓�
 
     // 已读后红点消失
     const after = await callPayload(client, "list_all", { type: "chat" });
-    assert.equal(
-      (after.conversations!).find(
-        (c) => c.id === USER,
-      )!.unread,
-      0,
-    );
+    assert.equal(after.conversations!.find((c) => c.id === USER)!.unread, 0);
 
     // search：≥3 字 FTS 命中；<3 字降级 LIKE 兜底
-    const fts = await callPayload(client, "search", { id: USER, query: "单聊原文" });
+    const fts = await callPayload(client, "search", {
+      id: USER,
+      query: "单聊原文",
+    });
     assert.equal(fts.count, 1, "FTS 只命中 C1");
-    const like = await callPayload(client, "search", { id: USER, query: "引用" });
+    const like = await callPayload(client, "search", {
+      id: USER,
+      query: "引用",
+    });
     assert.equal(like.count, 1, "LIKE 兜底命中 C2 令牌行");
 
     // browse：单聊锚点 around
-    const around = await callPayload(client, "browse", { id: USER, msg_id: "C1", mode: "around" });
+    const around = await callPayload(client, "browse", {
+      id: USER,
+      msg_id: "C1",
+      mode: "around",
+    });
     assert.equal(around.count, 2, "前后文含 C1/C2 两条");
 
     // 群聊侧不受影响（探测：GROUP 命中群缓存）
@@ -1313,11 +1372,73 @@ test("M3-8 单聊读取面：get_new 水位/search/browse/get_info 走 c2c 缓�
     // 探测补充证据：C2C 开关事件可先行于首条缓存消息（用户已 opt-in 但尚无消息）
     //——kv 记录独立裁决 chat 侧，主动消息门禁亦依赖该记录
     repo.setC2cSwitch("10001", "C2C_OPENID_U2", true);
-    const optinOnly = await callPayload(client, "get_new", { id: "C2C_OPENID_U2" });
+    const optinOnly = await callPayload(client, "get_new", {
+      id: "C2C_OPENID_U2",
+    });
     assert.equal(
       optinOnly.count,
       0,
       "无缓存但开关记录裁决 chat：不报错、返回空页",
+    );
+  } finally {
+    try {
+      await client?.close();
+    } catch {
+      /* 已关闭则忽略 */
+    }
+    await fx.close();
+  }
+});
+
+test("M3-9 ID 缩写：输出唯一前缀缩写；入参缩写/全量皆反解；歧义缩写可操作报错", async () => {
+  const fx = await setupServer({ longIds: true });
+  let client: Client | null = null;
+  try {
+    client = await connectClient(fx.baseUrl, fx.agentToken);
+    const ABBR_GROUP = "GROUPCHAT_LONG_PREFI"; // 25 字全量 → 20 字缩写（2n=20）
+    const ABBR_U1 = "OPENID_ALPHA_1234567"; // 与 U2 共享 18 字前缀 → 全局 2n=20
+
+    // list_all 输出缩写 id（≠ 全量，且可直接回传）
+    const listed = await callPayload(client, "list_all", {});
+    const conv = listed.conversations!.find((c) => c.id === ABBR_GROUP)!;
+    assert.equal(conv.type, "group", "会话 id 已是缩写形态");
+
+    // 会话 id 缩写直传 → 服务端反解回全量（get_new 正常拉取；作者 id 同为缩写）
+    const fresh = await callPayload(client, "get_new", { id: ABBR_GROUP });
+    assert.equal(fresh.count, 5, "缩写 id 反解成功，拉到全部种子消息");
+    const m1 = fresh.messages!.find((m) => m.msg_id === "M1")!;
+    assert.equal(m1.author.id, ABBR_U1, "author.id 输出为缩写而非全量");
+    assert.equal(m1.author.name, "小明");
+
+    // member_id 缩写 → 反解回全量查名册；输出 member_id 仍为缩写（闭环）
+    const member = await callPayload(client, "get_info", {
+      id: ABBR_GROUP,
+      member_id: ABBR_U1,
+    });
+    assert.equal(member.type, "member");
+    assert.equal(member.member!.member_id, ABBR_U1);
+    assert.equal(member.member!.name, "小明");
+
+    // 全量 id 同样接受（精确命中直通）——缩写与全量双形态兼容
+    const full = await callPayload(client, "get_info", {
+      id: "GROUPCHAT_LONG_PREFIX_AAA",
+    });
+    assert.equal(full.type, "group");
+    assert.equal(full.id, ABBR_GROUP, "输出恒为缩写形态");
+
+    // 歧义缩写 → 可操作报错（两个 OPENID_ALPHA_12345* 共享该前缀）
+    const ambiguous = (await client.callTool({
+      name: "get_new",
+      arguments: { id: "OPENID_ALPHA_12345" },
+    })) as { isError?: boolean; content: Array<{ text: string }> };
+    assert.equal(ambiguous.isError, true);
+    assert.ok(
+      ambiguous.content[0]!.text.includes("歧义"),
+      "歧义缩写报可操作错误",
+    );
+    assert.ok(
+      ambiguous.content[0]!.text.includes("2 个已知 id"),
+      "错误列出歧义候选数",
     );
   } finally {
     try {
