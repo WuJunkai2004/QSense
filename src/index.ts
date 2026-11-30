@@ -21,9 +21,8 @@ export type {
   TelegramDocument,
   TelegramFile,
 } from "./transport/api";
-// wire schema 与 API 工厂（测试/宿主按需构造假端点驱动的 api）
+// wire schema（契约面：平台线格式权威形状，包内 instance/plugin 消费）
 export {
-  createTelegramApi,
   TelegramUpdateSchema,
   TelegramMessageSchema,
   TelegramMeSchema,

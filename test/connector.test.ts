@@ -6,16 +6,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FakeNetKit, jsonResponse } from "@qsense/connector-sdk";
+import {
+  FakeNetKit,
+  jsonResponse,
+  type ConnectorInstance,
+} from "@qsense/connector-sdk";
 import { createTestHost, type TestHostHandle } from "@qsense/connector-testkit";
 import {
-  createTelegramApi,
   createTelegramConnector,
   type TelegramInboundPayload,
   type TelegramUpdate,
   type TgCallBody,
 } from "../src/index";
-import { createTelegramInstance } from "../src/instance";
 
 const BASE = "https://api.telegram.org";
 const TOKEN = "9167497677:AAGtest00000000000000000000000000";
@@ -59,17 +61,14 @@ function scriptPoll(kit: FakeNetKit): PollScript {
   };
 }
 
-/** 实例台架：FakeNetKit + 真 api 工厂 + 假宿主（ctx 注入） */
-function makeInstance(
-  kit: FakeNetKit,
-  fx: TestHostHandle,
-): ReturnType<typeof createTelegramInstance> {
-  const api = createTelegramApi(kit.http({ timeoutMs: 30_000 }), TOKEN);
-  return createTelegramInstance({
-    ctx: { ...fx.host, net: kit },
-    botId: BOT,
-    api,
-  });
+/** 实例台架：走插件工厂公开面（plugin.create）——ctx.net=kit 同时驱动 api 与轮询，
+ *  不直入 instance/api 内部层（附带的一次性 getMe 未脚本化时被插件 catch 吞掉，
+ *  身份表保持未设，与直构等价）。 */
+function makeInstance(kit: FakeNetKit, fx: TestHostHandle): ConnectorInstance {
+  return createTelegramConnector().create(
+    { ...fx.host, net: kit },
+    { botId: BOT, platform: "telegram", credential: { token: TOKEN } },
+  );
 }
 
 function textUpdate(updateId: number, chatId: number, text: string): TelegramUpdate {
