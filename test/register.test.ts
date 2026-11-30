@@ -6,60 +6,37 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BotRegistry } from "../src/bots";
-import { createLogger } from "../src/utils/logger";
-import { buildServer } from "../src/server/http";
-import { Repo } from "../src/store/repo";
+import { withHost, type HostFx } from "./helpers/host";
 import { makeFakeRuntime } from "./helpers/qq-runtime";
-import { makeTestDb } from "./helpers/db";
 
 const TOKEN = "register-test-admin-token-0123456789abcdef";
 
-interface Fixture {
-  baseUrl: string;
-  repo: Repo;
-  registry: BotRegistry;
-  added: string[];
-  close: () => Promise<void>;
-}
+// verify 假件：secret="bad" 模拟官方凭据校验拒绝（真机闸门在连接器 verifyCredential）
+const badVerify = async (
+  _platform: string,
+  credentials: Record<string, string>,
+): Promise<void> => {
+  if (credentials["secret"] === "bad") throw new Error("401 invalid credentials");
+};
 
-async function setupServer(): Promise<Fixture> {
-  const t = makeTestDb("qqbot-register-");
-  const { db, repo } = t;
-  repo.ensureRuntime();
-  repo.setAdminToken(TOKEN);
-  // verify 假件：secret="bad" 模拟官方凭据校验拒绝（真机闸门在连接器 verifyCredential）
-  const registry = new BotRegistry({
-    db,
-    verify: async (_platform, credentials) => {
-      if (credentials["secret"] === "bad") {
-        throw new Error("401 invalid credentials");
-      }
+/** 注册面台架：统一 startHost + 网关拉起观测（added=runtime.addBot 收集） */
+async function withRegisterHost(
+  fn: (fx: HostFx, added: string[]) => Promise<void>,
+): Promise<void> {
+  let added: string[] = [];
+  await withHost(
+    {
+      prefix: "qqbot-register-",
+      adminToken: TOKEN,
+      verify: badVerify,
+      deps: ({ db, repo, registry }) => {
+        const fxRuntime = makeFakeRuntime({ db, repo, registry });
+        added = fxRuntime.added;
+        return { connectors: fxRuntime.runtime, botStatuses: () => [] };
+      },
     },
-  });
-  const fxRuntime = makeFakeRuntime({ db, repo, registry });
-  const app = buildServer({
-    log: createLogger("error"),
-    db,
-    repo,
-    version: "0.2.0",
-    registry,
-    connectors: fxRuntime.runtime,
-    botStatuses: () => [],
-  });
-  await app.listen({ port: 0, host: "127.0.0.1" });
-  const addr = app.server.address();
-  const port = typeof addr === "object" && addr !== null ? addr.port : 0;
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    repo,
-    registry,
-    added: fxRuntime.added,
-    close: async () => {
-      await app.close();
-      t.close();
-    },
-  };
+    async (fx) => fn(fx, added),
+  );
 }
 
 /** /register 请求体（管理面 wire 形状：凭据键按平台 credentialSchema 动态） */
@@ -86,8 +63,7 @@ async function register(
 }
 
 test("R-1 鉴权：无 token 401；agent_token 冒充 401（新 bot 注册前没有 agent_token）", async () => {
-  const fx = await setupServer();
-  try {
+  await withRegisterHost(async (fx) => {
     const anon = await register(fx.baseUrl, {}, "");
     assert.equal(anon.status, 401);
     // 已注册 bot 的 agent_token 不是 admin token，不得注册
@@ -98,14 +74,11 @@ test("R-1 鉴权：无 token 401；agent_token 冒充 401（新 bot 注册前没
     const detail = (await bogus.json()) as { error: string };
     assert.match(detail.error, /admin token/);
     assert.equal(fx.registry.list().length, 0);
-  } finally {
-    await fx.close();
-  }
+  });
 });
 
 test("R-2 注册成功：一次性 agent_token + 落库可反查 + 网关拉起；platform 缺省 qq", async () => {
-  const fx = await setupServer();
-  try {
+  await withRegisterHost(async (fx, added) => {
     const res = await register(fx.baseUrl, {
       credentials: { appid: "40004", secret: "s4" },
       name: "四号",
@@ -123,15 +96,12 @@ test("R-2 注册成功：一次性 agent_token + 落库可反查 + 网关拉起�
     assert.match(out.agent_token, /^[0-9a-f]{48}$/);
     assert.equal(fx.registry.appIdByToken(out.agent_token), "40004");
     assert.equal(fx.registry.authLevelOf("40004"), "uncertified"); // 保守缺省
-    assert.deepEqual(fx.added, ["40004"]); // 注册即拉起网关连接
-  } finally {
-    await fx.close();
-  }
+    assert.deepEqual(added, ["40004"]); // 注册即拉起网关连接
+  });
 });
 
 test("R-3 credentials 形状硬校验：缺失/数组/空对象 → 400 可操作错误，不入库", async () => {
-  const fx = await setupServer();
-  try {
+  await withRegisterHost(async (fx) => {
     for (const bad of [
       "{}",
       '{"credentials":["appid","secret"]}',
@@ -145,14 +115,11 @@ test("R-3 credentials 形状硬校验：缺失/数组/空对象 → 400 可操�
       assert.match(out.error, /credentials/);
     }
     assert.equal(fx.registry.list().length, 0);
-  } finally {
-    await fx.close();
-  }
+  });
 });
 
 test("R-4 auth_level：certified 落库生效；非法值 400 不入库", async () => {
-  const fx = await setupServer();
-  try {
+  await withRegisterHost(async (fx) => {
     const ok = await register(fx.baseUrl, {
       credentials: { appid: "40004", secret: "s4" },
       auth_level: "certified",
@@ -168,14 +135,11 @@ test("R-4 auth_level：certified 落库生效；非法值 400 不入库", async 
     const out = (await bad.json()) as { error: string };
     assert.match(out.error, /auth_level/);
     assert.equal(fx.registry.get("50005"), undefined);
-  } finally {
-    await fx.close();
-  }
+  });
 });
 
 test("R-5 官方凭据校验失败 → 400 可操作错误，绝不入库", async () => {
-  const fx = await setupServer();
-  try {
+  await withRegisterHost(async (fx, added) => {
     const res = await register(fx.baseUrl, {
       credentials: { appid: "60006", secret: "bad" },
     });
@@ -184,15 +148,12 @@ test("R-5 官方凭据校验失败 → 400 可操作错误，绝不入库", asyn
     assert.match(out.error, /凭据校验失败/);
     assert.match(out.error, /invalid credentials/); // 上游拒绝原因透传
     assert.equal(fx.registry.get("60006"), undefined);
-    assert.deepEqual(fx.added, []); // 校验失败不拉起网关
-  } finally {
-    await fx.close();
-  }
+    assert.deepEqual(added, []); // 校验失败不拉起网关
+  });
 });
 
 test("R-6 重复注册拒绝 → 400 已存在", async () => {
-  const fx = await setupServer();
-  try {
+  await withRegisterHost(async (fx) => {
     const first = await register(fx.baseUrl, {
       credentials: { appid: "40004", secret: "s4" },
     });
@@ -203,7 +164,5 @@ test("R-6 重复注册拒绝 → 400 已存在", async () => {
     assert.equal(dup.status, 400);
     const out = (await dup.json()) as { error: string };
     assert.match(out.error, /已存在/);
-  } finally {
-    await fx.close();
-  }
+  });
 });

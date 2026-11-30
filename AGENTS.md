@@ -8,7 +8,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 - **多平台解耦已完成**：P0 契约 SDK → P1 QQ 收口 → P2 分仓声明制 → P3 存储中立化（迁移 v12）→ P3.5 Telegram 试金石（真机双平台闭环）→ P5 契约 v2（parser 下沉插件、ingest 表驱动）+ 配置 toml 化（迁移 v13，env/`.env` 全面退役）。
 - **P4 微信 connector 已落地并真机验收（实验性；2026-11-24 收发段全通）**：`packages/connector-weixin`——iLink bot API 长轮询 + 扫码配对 + CDN 加密媒体，零运行时依赖，协议参照 `@tencent-weixin/openclaw-weixin` 2.4.10 解包自研（不用包本体）。配对握手、收发主链路、媒体双链路（入站解密内联 / 出站 CDN 直传）、发送路由 caps 收口均已实测通过。见「分仓拓扑」与「微信 iLink 协议关键事实」。
 - **B⁺ T6 类型系统改造完成（2026-11-25）**：零 unknown / 零万能字典 / 零 object（audit 三类恒 0），控制反转落地（SDK 工厂闭包 + JSON 文本跨界），SDK_VERSION 2.4.0；设计权威见 `types.md`，纪律见下文「类型系统纪律」。
-- 测试基线 **298/298**（`npm test` = 主仓 + 三个连接器包 test/ 聚合，零真实网络依赖）。改完必跑。
+- 测试基线 **301/301**（`npm test` = 主仓 + 三个连接器包 test/ 聚合，零真实网络依赖）。改完必跑。
 
 ## 硬约束（违反即返工）
 
@@ -150,7 +150,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 
 - 每个功能必须有可重复的自动化验证（mock ws网关单测、resume补发、MCP/发送器/UI API 集成测试），不依赖真实QQ消息。真实联调只在用户可控的测试群（可开全量消息权限）。
 - **测试归属（R2.1）**：只依赖「插件自身 + SDK」的测试进连接器包 `test/`（`npm test` 包内可独立跑）；依赖宿主 `src/`（DB/ingest/sender/server/runtime）的集成测试留主仓 `test/`；混合测试按此边界拆分。根 `npm test` 用 glob 聚合 `test/**` + `packages/*/test/**`。
-- **共享台架（R2.2）**：连接器侧用 `@qsense/connector-testkit`（内存宿主/契约断言，devDependency，生产源码零 import）；宿主侧用 `test/helpers/db.ts`（`makeTestDb`）与 `test/helpers/fixtures.ts`（`saveTestMessage`）。行为权威层唯一：Sender 路由/门禁在 `sender.test.ts`，平台测试只断言平台差异与 caps 声明值。
+- **共享台架（R2.2）**：连接器侧用 `@qsense/connector-testkit`（内存宿主/契约断言，devDependency，生产源码零 import）；宿主侧用 `test/helpers/db.ts`（`makeTestDb`）、`test/helpers/fixtures.ts`（`saveTestMessage`）、`test/helpers/host.ts`（`startHost`/`withHost` 统一 HTTP 台架：临时库+注册表+种子+buildServer+listen+close 一站式，差异走 opts.bots/seed/verify/wait/deps；MCP 客户端 `connectMcpClient`/`closeMcpClient`——六个 HTTP-server 台架 mcp/wait/ui-api×2/register/tts/qrbind 全部经它装配，新集成测试禁止再手搓 buildServer/listen/close 样板）。行为权威层唯一：Sender 路由/门禁在 `sender.test.ts`，平台测试只断言平台差异与 caps 声明值。
 - **连接器测试驱动统一 = FakeNetKit**（`packages/connector-sdk/src/net-fake.ts`）：插件级 `opts.net` 管控制面、实例级 `ctx.net` 管数据面，脚本化 HTTP 应答 / longPoll 条目 / 时钟；包内零 overrides（QQ 官方 SDK 的 4 个边界缝除外，见分仓拓扑）。改 tg/wx/qq 源码后先 `npm run build` 再测（包名导入解析到 dist）。
 - **conformance harness**（`packages/connector-sdk/src/harness.ts`）检查项 = 声明面形状（id/sdkRange/caps/tools/webui）+ 必备 `normalize` + 提供的 `normalizeSample` 产出须过 `UnifiedMessageSchema`（契约 v2 起）；新增平台必须过 harness 才进场。
 - **加/删 MCP 工具必须同步**：`test/mcp.test.ts` 的 listTools 名单断言（已多次因工具数断言过期翻车）+ README 工具面清单。
@@ -160,7 +160,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 
 ```bash
 npm run build      # tsc --noEmit + esbuild 四构建（改代码后先跑这个）
-npm test           # 298 用例全量（主仓 + 三个连接器包 test/ 聚合）
+npm test           # 301 用例全量（主仓 + 三个连接器包 test/ 聚合）
 npm test --workspace packages/connector-weixin   # 单包独立测试（qq/tg/wx 同）
 node scripts/type-audit.mts   # 类型审计：any/unknown/万能字典/object/as 五类计数（前三类目标恒 0）
 npm start          # 起服务（读 config.toml，自动连官方 WS 网关；默认 127.0.0.1:8787）

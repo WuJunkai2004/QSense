@@ -9,9 +9,8 @@ import { join } from "node:path";
 import { BotRegistry } from "../src/bots";
 import { createLogger } from "../src/utils/logger";
 import { Sender } from "../src/sender";
-import { buildServer } from "../src/server/http";
-import { makeTestDb, type TestDb } from "./helpers/db";
-import { saveTestMessage } from "./helpers/fixtures";
+import { startHost } from "./helpers/host";
+import type { TestDb } from "./helpers/db";
 import { Repo } from "../src/store/repo";
 import { makeFakeRuntime } from "./helpers/qq-runtime";
 import {
@@ -72,93 +71,81 @@ interface Fixture {
 }
 
 async function setupServer(seedMessages = true): Promise<Fixture> {
-  const t = makeTestDb("qqbot-m7-ui-");
-  const { db, repo, dir } = t;
-
-  if (seedMessages) {
-    for (let i = 1; i <= 5; i += 1) {
-      saveTestMessage(repo, {
-        botId: BOT,
-        scope: "group",
-        scopeId: GROUP,
-        msgId: `M${i}`,
-        authorOpenid: `U_${i}`,
-        authorName: `成员${i}`,
-        authorRole: i === 1 ? "owner" : "member",
-        ts: Date.now() - (6 - i) * 30_000,
-        content: `消息正文${i}`,
-        text: `消息正文${i}`,
-        rawJson: JSON.stringify({ id: `M${i}`, echoes: true }),
-      });
-    }
-    repo.setGroupSwitch(BOT, GROUP, true);
-  }
-
-  // 注册制台架：admin token 固定为 TOKEN（鉴权用），基座 bot 入表，发送开关走库
-  repo.ensureRuntime();
-  repo.setAdminToken(TOKEN);
-  repo.setSendEnable(true);
-  const registry = new BotRegistry({
-    db,
+  const api = makeNetMock();
+  // makeFakeRuntime 的观测面（added/removed/cleared）经闭包透出到 Fixture
+  const observed = {
+    added: [] as string[],
+    removed: [] as string[],
+    cleared: [] as string[],
+  };
+  const fx = await startHost({
+    prefix: "qqbot-m7-ui-",
+    adminToken: TOKEN,
+    sendEnabled: true,
+    // verify 假件：secret="bad" 模拟官方凭据校验拒绝
     verify: async (_platform, credentials) => {
       if (credentials["secret"] === "bad") throw new Error("401 invalid credentials");
     },
-  });
-  await registry.add({
-    credentials: { appid: BOT, secret: "s1" },
-    name: "基座",
-    allowGroups: [GROUP],
-  });
-  // 已有 bot 的 token 反查（MCP 开关测试用）：轮换接口不回显旧值，从域层取当前值
-  const agentToken = registry.agentTokenOf(BOT) ?? "";
-
-  const api = makeNetMock();
-  const sender = new Sender({
-    log: createLogger("error"),
-    repo,
-    bots: registry,
-    transportFor: () => api,
-  });
-
-  const fxRuntime = makeFakeRuntime({ db, repo, registry });
-
-  // 假 UI 产物：index.html + assets/app.js
-  const uiDir = join(dir, "fake-ui");
-  mkdirSync(join(uiDir, "assets"), { recursive: true });
-  writeFileSync(
-    join(uiDir, "index.html"),
-    "<!doctype html><title>m7-fake-ui</title>",
-  );
-  writeFileSync(join(uiDir, "assets", "app.js"), "console.log('m7');\n");
-
-  const app = buildServer({
-    log: createLogger("error"),
-    db,
-    repo,
-    sender,
-    version: "0.2.0",
-    registry,
-    connectors: fxRuntime.runtime,
-    botStatuses: () => [{ botId: BOT, state: "ready" }],
-    uiDistDir: uiDir,
-  });
-  await app.listen({ port: 0, host: "127.0.0.1" });
-  const addr = app.server.address();
-  const port = typeof addr === "object" && addr !== null ? addr.port : 0;
-
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    net: api,
-    db,
-    repo,
-    agentToken,
-    added: fxRuntime.added,
-    removed: fxRuntime.removed,
-    cleared: fxRuntime.cleared,
-    close: async () => {
-      await app.close();
-      t.close();
+    bots: [
+      { credentials: { appid: BOT, secret: "s1" }, name: "基座", allowGroups: [GROUP] },
+    ],
+    seed: seedMessages
+      ? Array.from({ length: 5 }, (_, i0) => {
+          const i = i0 + 1;
+          return {
+            botId: BOT,
+            scope: "group" as const,
+            scopeId: GROUP,
+            msgId: `M${i}`,
+            authorOpenid: `U_${i}`,
+            authorName: `成员${i}`,
+            authorRole: i === 1 ? "owner" : "member",
+            ts: Date.now() - (6 - i) * 30_000,
+            content: `消息正文${i}`,
+            text: `消息正文${i}`,
+            rawJson: JSON.stringify({ id: `M${i}`, echoes: true }),
+          };
+        })
+      : [],
+    deps: ({ dir, db, repo, registry }) => {
+      const sender = new Sender({
+        log: createLogger("error"),
+        repo,
+        bots: registry,
+        transportFor: () => api,
+      });
+      const fxRuntime = makeFakeRuntime({ db, repo, registry });
+      observed.added = fxRuntime.added;
+      observed.removed = fxRuntime.removed;
+      observed.cleared = fxRuntime.cleared;
+      // 假 UI 产物：index.html + assets/app.js
+      const uiDir = join(dir, "fake-ui");
+      mkdirSync(join(uiDir, "assets"), { recursive: true });
+      writeFileSync(
+        join(uiDir, "index.html"),
+        "<!doctype html><title>m7-fake-ui</title>",
+      );
+      writeFileSync(join(uiDir, "assets", "app.js"), "console.log('m7');\n");
+      return {
+        sender,
+        connectors: fxRuntime.runtime,
+        botStatuses: () => [{ botId: BOT, state: "ready" }],
+        uiDistDir: uiDir,
+      };
     },
+  });
+  // 群注册表开关联动种子（服务端按需读库，启动后写时序无关）
+  if (seedMessages) fx.repo.setGroupSwitch(BOT, GROUP, true);
+  return {
+    baseUrl: fx.baseUrl,
+    net: api,
+    db: fx.db,
+    repo: fx.repo,
+    agentToken: fx.agentTokens[BOT]!,
+    added: observed.added,
+    removed: observed.removed,
+    cleared: observed.cleared,
+    close: fx.close,
   };
 }
 
@@ -866,12 +853,7 @@ const WX_POLL = "/ui/api/platforms/weixin/login/qr/poll";
 async function setupWeixinServer(
   steps: Array<QrcodeStatusResp>,
 ): Promise<WxFixture> {
-  const t = makeTestDb("qqbot-wx-ui-");
-  const { db, repo } = t;
-  repo.ensureRuntime();
-  repo.setAdminToken(TOKEN);
-  repo.setSendEnable(true);
-
+  const added: string[] = [];
   const plugins = new ConnectorRegistry();
   const wxKit = new FakeNetKit();
   wxKit.onMatch(
@@ -893,8 +875,11 @@ async function setupWeixinServer(
     },
   );
   plugins.register(createWeixinConnector({ net: wxKit }));
-  const registry = new BotRegistry({
-    db,
+  const fx = await startHost({
+    prefix: "qqbot-wx-ui-",
+    adminToken: TOKEN,
+    sendEnabled: true,
+    // verify 按 index.ts 同款接到插件钩子（连接器未装载=硬拒）
     verify: async (platform, credentials) => {
       const verify = plugins.get(platform)?.hooks?.verifyCredential;
       if (verify === undefined) {
@@ -902,41 +887,23 @@ async function setupWeixinServer(
       }
       await verify(credentials);
     },
+    deps: () => {
+      // Supervisor 最小消费面假件（configOf/hostFor 本用例不触，缺省占位）
+      const runtime: ConnectorSupervisor = {
+        plugins,
+        addBot: (bot) => added.push(bot.botId),
+        removeBot: () => undefined,
+        configOf: () => {
+          throw new Error("本用例不触 configOf");
+        },
+        hostFor: () => {
+          throw new Error("本用例不触 hostFor");
+        },
+      };
+      return { connectors: runtime, botStatuses: () => [] };
+    },
   });
-  const added: string[] = [];
-  // Supervisor 最小消费面假件（configOf/hostFor 本用例不触，缺省占位）
-  const runtime: ConnectorSupervisor = {
-    plugins,
-    addBot: (bot) => added.push(bot.botId),
-    removeBot: () => undefined,
-    configOf: () => {
-      throw new Error("本用例不触 configOf");
-    },
-    hostFor: () => {
-      throw new Error("本用例不触 hostFor");
-    },
-  };
-  const app = buildServer({
-    log: createLogger("error"),
-    db,
-    repo,
-    version: "0.2.0",
-    registry,
-    connectors: runtime,
-    botStatuses: () => [],
-  });
-  await app.listen({ port: 0, host: "127.0.0.1" });
-  const addr = app.server.address();
-  const port = typeof addr === "object" && addr !== null ? addr.port : 0;
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    registry,
-    added,
-    close: async () => {
-      await app.close();
-      t.close();
-    },
-  };
+  return { baseUrl: fx.baseUrl, registry: fx.registry, added, close: fx.close };
 }
 
 /** WebUI JSON 请求体测试消费面：settings 段 / qr-poll / 注册表单 / 发送的并集。

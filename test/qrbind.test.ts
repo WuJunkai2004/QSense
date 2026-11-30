@@ -10,17 +10,14 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeNetKit, jsonResponse, type HttpClient } from "@qsense/connector-sdk";
-import { BotRegistry } from "../src/bots";
-import { createLogger } from "../src/utils/logger";
 import {
   QrBindError,
   createQrBindTask,
   decryptBindSecret,
   pollQrBind,
 } from "@qsense/connector-qq";
-import { buildServer } from "../src/server/http";
 import { makeFakeRuntime } from "./helpers/qq-runtime";
-import { makeTestDb } from "./helpers/db";
+import { startHost, withHost } from "./helpers/host";
 
 const TOKEN = "qr-test-admin-token-0123456789abcdef";
 
@@ -153,22 +150,6 @@ interface QrFixture {
 }
 
 async function setupQrServer(seedAppid?: string): Promise<QrFixture> {
-  const t = makeTestDb("qqbot-qr-");
-  const { db, repo, dir } = t;
-  repo.ensureRuntime();
-  repo.setAdminToken(TOKEN_ADMIN);
-  const registry = new BotRegistry({
-    db,
-    verify: async (_platform, credentials) => {
-      if (credentials["secret"] === "bad") throw new Error("401 invalid credentials");
-    },
-  });
-  if (seedAppid !== undefined) {
-    await registry.add({
-      credentials: { appid: seedAppid, secret: "already-there" },
-      name: "已有",
-    });
-  }
   const added: string[] = [];
 
   // 有状态假上游：create 存 key；扫码置位后 poll 给 completed（真加密）
@@ -193,44 +174,40 @@ async function setupQrServer(seedAppid?: string): Promise<QrFixture> {
     };
   });
 
-  const uiDir = join(dir, "fake-ui");
-  mkdirSync(join(uiDir, "assets"), { recursive: true });
-  writeFileSync(
-    join(uiDir, "index.html"),
-    "<!doctype html><title>qr-ui</title>",
-  );
-
-  const fx = makeFakeRuntime({
-    db,
-    repo,
-    registry,
-    net: lite.kit,
-    onAdd: (appid) => added.push(appid),
-  });
-
-  const app = buildServer({
-    log: createLogger("error"),
-    db,
-    repo,
-    version: "0.2.0",
-    registry,
-    connectors: fx.runtime,
-    botStatuses: () => [],
-    uiDistDir: uiDir,
-  });
-  await app.listen({ port: 0, host: "127.0.0.1" });
-  const addr = app.server.address();
-  const port = typeof addr === "object" && addr !== null ? addr.port : 0;
-
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    added,
-    upstream,
-    close: async () => {
-      await app.close();
-      t.close();
+  const fx = await startHost({
+    prefix: "qqbot-qr-",
+    adminToken: TOKEN_ADMIN,
+    verify: async (_platform, credentials) => {
+      if (credentials["secret"] === "bad") throw new Error("401 invalid credentials");
     },
-  };
+    bots:
+      seedAppid !== undefined
+        ? [{ credentials: { appid: seedAppid, secret: "already-there" }, name: "已有" }]
+        : [],
+    deps: ({ dir, db, repo, registry }) => {
+      // 假 UI 产物：index.html + assets/（防「未构建」503 分支）
+      const uiDir = join(dir, "fake-ui");
+      mkdirSync(join(uiDir, "assets"), { recursive: true });
+      writeFileSync(
+        join(uiDir, "index.html"),
+        "<!doctype html><title>qr-ui</title>",
+      );
+      const fxRuntime = makeFakeRuntime({
+        db,
+        repo,
+        registry,
+        net: lite.kit,
+        onAdd: (appid) => added.push(appid),
+      });
+      return {
+        connectors: fxRuntime.runtime,
+        botStatuses: () => [],
+        uiDistDir: uiDir,
+      };
+    },
+  });
+
+  return { baseUrl: fx.baseUrl, added, upstream, close: fx.close };
 }
 
 const auth = (): Record<string, string> => ({
@@ -391,49 +368,31 @@ test("qrbind 集成：扫码添加重复 appid → 400 可操作错误，不落�
 });
 
 test("qrbind 集成：上游不可达 → 502 且提示可手动添加", async () => {
-  const t = makeTestDb("qqbot-qr502-");
-  try {
-    const { db, repo } = t;
-    repo.ensureRuntime();
-    repo.setAdminToken(TOKEN_ADMIN);
-    const registry = new BotRegistry({ db });
-    const fxRuntime = makeFakeRuntime({
-      db,
-      repo,
-      registry,
-      net: liteKit(() => {
-        throw new Error("ECONNREFUSED");
-      }).kit,
-    });
-    const app = buildServer({
-      log: createLogger("error"),
-      db,
-      repo,
-      version: "0.2.0",
-      registry,
-      connectors: fxRuntime.runtime,
-      botStatuses: () => [],
-    });
-    await app.listen({ port: 0, host: "127.0.0.1" });
-    const addr = app.server.address();
-    const port = typeof addr === "object" && addr !== null ? addr.port : 0;
-    try {
-      const res = await fetch(
-        `http://127.0.0.1:${port}/ui/api/qr-bind/create`,
-        {
-          method: "POST",
-          headers: auth(),
-          body: "{}",
-        },
-      );
+  await withHost(
+    {
+      prefix: "qqbot-qr502-",
+      adminToken: TOKEN_ADMIN,
+      deps: ({ db, repo, registry }) => {
+        const fxRuntime = makeFakeRuntime({
+          db,
+          repo,
+          registry,
+          net: liteKit(() => {
+            throw new Error("ECONNREFUSED");
+          }).kit,
+        });
+        return { connectors: fxRuntime.runtime, botStatuses: () => [] };
+      },
+    },
+    async (fx) => {
+      const res = await fetch(`${fx.baseUrl}/ui/api/qr-bind/create`, {
+        method: "POST",
+        headers: auth(),
+        body: "{}",
+      });
       assert.equal(res.status, 502);
       const body = (await res.json()) as { error: string };
       assert.match(body.error, /手动方式添加/);
-    } finally {
-      await app.close();
-      t.close();
-    }
-  } finally {
-    t.close();
-  }
+    },
+  );
 });

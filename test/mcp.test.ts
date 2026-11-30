@@ -4,27 +4,27 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { makeTestDb, type TestDb } from "./helpers/db";
-import { saveTestMessage } from "./helpers/fixtures";
+import { type TestDb } from "./helpers/db";
+import {
+  closeMcpClient,
+  connectMcpClient as connectClient,
+  startHost,
+} from "./helpers/host";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { CallToolRequest } from "@modelcontextprotocol/sdk/types.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   ConnectorRegistry,
   type NormalizedAttachment,
 } from "@qsense/connector-sdk";
 import { createQqConnector } from "@qsense/connector-qq";
 import { createTelegramConnector } from "@qsense/connector-telegram";
-import { buildServer } from "../src/server/http";
 import { createLogger } from "../src/utils/logger";
 import { Sender } from "../src/sender";
+import { Repo } from "../src/store/repo";
 import { ConnectorSupervisor } from "../src/connectors/runtime";
 import { createBotHost, configSnapshotOf } from "../src/connectors/host";
-import { BotRegistry } from "../src/bots";
-import { Repo } from "../src/store/repo";
 
-const TOKEN = "m3-test-token-0123456789abcdef";
 const GROUP = "GROUP_OPENID_G1";
 
 interface Fixture {
@@ -52,9 +52,6 @@ interface SetupOpts {
 }
 
 async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
-  const t = makeTestDb("qqbot-m3-test-");
-  const { db, repo } = t;
-
   // 长 openid 模式（ID 缩写用例）：群/作者换真实长度 id——
   // 两个 OPENID_ALPHA_12345* 共享 18 字前缀 → 全局 2n=20，缩写 ≠ 全量
   const group = opts.longIds === true ? "GROUPCHAT_LONG_PREFIX_AAA" : GROUP;
@@ -67,7 +64,7 @@ async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
     opts.longIds === true ? (longAuthors[short] ?? short) : short;
 
   // 种子数据：2 群 + 3 成员 + 5 条消息（含合并转发展开文本）
-  const seed = [
+  const seedContent = [
     {
       msgId: "M1",
       author: "U_A",
@@ -109,10 +106,20 @@ async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
       ageH: 1,
     },
   ];
-  for (const s of seed) {
-    saveTestMessage(repo, {
+
+  // 可选：挂起的发送器——net.reply 阻塞到 release()，供并发闸测试占住并发槽
+  let releaseHang: () => void = () => {};
+  const fx = await startHost({
+    prefix: "qqbot-m3-test-",
+    version: "0.1.0",
+    // admin token 现场生成即可（本文件只测 401，不需要有效值）；发送开关走库
+    sendEnabled: opts.sendEnabled === true,
+    bots: [
+      { credentials: { appid: "10001", secret: "s" }, name: "t", allowGroups: [group] },
+    ],
+    seed: seedContent.map((s) => ({
       botId: "10001",
-      scope: "group",
+      scope: "group" as const,
       scopeId: group,
       msgId: s.msgId,
       authorOpenid: authorOf(s.author),
@@ -122,127 +129,89 @@ async function setupServer(opts: SetupOpts = {}): Promise<Fixture> {
       text: s.content,
       content: s.content,
       rawJson: JSON.stringify({ id: s.msgId }),
-    });
-  }
-  repo.setGroupSwitch("10001", group, true);
-  repo.addGroup("10001", "GROUP_OPENID_G2");
-
-  // admin token 现场生成即可（本文件只测 401，不需要有效值）；bot 注册入表，
-  // 发送开关走库
-  repo.ensureRuntime();
-  if (opts.sendEnabled === true) repo.setSendEnable(true);
-  const registry = new BotRegistry({ db });
-  await registry.add({
-    credentials: { appid: "10001", secret: "s" },
-    name: "t",
-    allowGroups: [group],
+    })),
+    deps: ({ db, repo, registry }) => {
+      let sender: Sender | undefined;
+      if (opts.hangSend === true) {
+        const gate = new Promise<void>((resolve) => {
+          releaseHang = resolve;
+        });
+        sender = new Sender({
+          log: createLogger("error"),
+          repo,
+          bots: registry,
+          transportFor: () => ({
+            reply: async () => {
+              await gate;
+              return { providerMsgId: "PROVIDER_HUNG" };
+            },
+            proactive: async () => {
+              await gate;
+              return { providerMsgId: "PROVIDER_HUNG" };
+            },
+            recall: async () => {
+              await gate;
+            },
+            uploadMedia: async () => {
+              await gate;
+              return { handle: "HANG" };
+            },
+          }),
+        });
+      }
+      // 平台扩展工具（quota）声明面：真 QQ 插件注册（工具名单断言依赖）
+      const plugins = new ConnectorRegistry();
+      plugins.register(createQqConnector({ log: createLogger("error") }));
+      if (opts.telegramBot === true) {
+        plugins.register(createTelegramConnector({ log: createLogger("error") }));
+      }
+      const connectors: ConnectorSupervisor = {
+        plugins,
+        addBot: () => undefined,
+        removeBot: () => undefined,
+        hostFor: (botId: string) =>
+          createBotHost({
+            log: createLogger("error"),
+            db,
+            platform: "qq",
+            botId,
+            ingest: () => undefined,
+            onStatus: () => undefined,
+          }),
+        configOf: (botId: string) => configSnapshotOf(repo, registry, botId),
+      };
+      return {
+        log: createLogger("debug"),
+        sender,
+        maxConcurrent: opts.maxConcurrent,
+        connectors,
+      };
+    },
   });
-  const agentToken = registry.rotateToken("10001");
+
+  // 追加写路径（服务端按需读库，启动后写时序无关）：群开关 + 二群注册
+  fx.repo.setGroupSwitch("10001", group, true);
+  fx.repo.addGroup("10001", "GROUP_OPENID_G2");
 
   // 跨平台过滤用例：telegram bot 入表（verify 未注入=跳过官方校验，入参即落库）
   let tgAgentToken: string | null = null;
   if (opts.telegramBot === true) {
-    await registry.add({
+    await fx.registry.add({
       platform: "telegram",
       credentials: { id: "9167497677", token: "dummy-tg-token" },
       name: "柔嘉",
     });
-    tgAgentToken = registry.rotateToken("9167497677");
+    tgAgentToken = fx.registry.rotateToken("9167497677");
   }
-
-  // 可选：挂起的发送器——net.reply 阻塞到 release()，供并发闸测试占住并发槽
-  let releaseHang: () => void = () => {};
-  let sender: Sender | undefined;
-  if (opts.hangSend === true) {
-    const gate = new Promise<void>((resolve) => {
-      releaseHang = resolve;
-    });
-    sender = new Sender({
-      log: createLogger("error"),
-      repo,
-      bots: registry,
-      transportFor: () => ({
-        reply: async () => {
-          await gate;
-          return { providerMsgId: "PROVIDER_HUNG" };
-        },
-        proactive: async () => {
-          await gate;
-          return { providerMsgId: "PROVIDER_HUNG" };
-        },
-        recall: async () => {
-          await gate;
-        },
-        uploadMedia: async () => {
-          await gate;
-          return { handle: "HANG" };
-        },
-      }),
-    });
-  }
-
-  // 平台扩展工具（quota）声明面：真 QQ 插件注册（工具名单断言依赖）
-  const plugins = new ConnectorRegistry();
-  plugins.register(createQqConnector({ log: createLogger("error") }));
-  if (opts.telegramBot === true) {
-    plugins.register(createTelegramConnector({ log: createLogger("error") }));
-  }
-  const connectors: ConnectorSupervisor = {
-    plugins,
-    addBot: () => undefined,
-    removeBot: () => undefined,
-    hostFor: (botId: string) =>
-      createBotHost({
-        log: createLogger("error"),
-        db,
-        platform: "qq",
-        botId,
-        ingest: () => undefined,
-        onStatus: () => undefined,
-      }),
-    configOf: (botId: string) => configSnapshotOf(repo, registry, botId),
-  };
-
-  const app = buildServer({
-    log: createLogger("debug"),
-    db,
-    repo,
-    registry,
-    version: "0.1.0",
-    sender,
-    maxConcurrent: opts.maxConcurrent,
-    connectors,
-  });
-  await app.listen({ port: 0, host: "127.0.0.1" });
-  const addr = app.server.address();
-  const port = typeof addr === "object" && addr !== null ? addr.port : 0;
 
   return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    agentToken,
+    baseUrl: fx.baseUrl,
+    agentToken: fx.registry.rotateToken("10001"),
     tgAgentToken,
-    db,
+    db: fx.db,
     hang: { release: releaseHang },
-    close: async () => {
-      await app.close();
-      t.close();
-    },
+    close: fx.close,
   };
-}
-
-async function connectClient(
-  baseUrl: string,
-  agentToken = TOKEN,
-): Promise<Client> {
-  const transport = new StreamableHTTPClientTransport(
-    new URL(`${baseUrl}/mcp`),
-    {
-      requestInit: { headers: { Authorization: `Bearer ${agentToken}` } },
-    },
-  );
-  const client = new Client({ name: "m3-test", version: "0.0.1" });
-  await client.connect(transport);
-  return client;
 }
 
 // —— 工具输出 JSON round-trip 的测试消费面（与 src/tools/defs.ts 各工具输出形状
@@ -411,11 +380,7 @@ test("M3-2 listTools = 基座 12 + quota；未开启发送时写工具硬拒绝"
     );
   } finally {
     // 关闭顺序（踩坑#3）：断言失败也不能跳过 client.close，否则 app.close() 等 SSE 挂死
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });
@@ -452,11 +417,7 @@ test("跨平台工具过滤（P5）：telegram bot 工具面无 quota，跨平�
     assert.equal(noSuchTool.isError, true);
     assert.match(noSuchTool.content[0]!.text, /未知工具/);
   } finally {
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });
@@ -588,11 +549,7 @@ test("M6-14 MCP 并发闸（真实路径）：占满上限后第二请求立即�
     assert.ok(after.isError !== true, "释放后并发槽应已归还");
   } finally {
     fx.hang.release();
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });
@@ -709,11 +666,7 @@ test("M3-4 browse 锚点/前后文 / get_info 群名册 / quota / 错误可操�
     );
   } finally {
     // 关闭顺序：先客户端（SSE/keep-alive 归还），再服务端；断言失败也不能跳过
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });
@@ -862,11 +815,7 @@ test("M3-5 引用结构化（quote_json 直读）+ 信封统一：quote_msg 呈�
       );
     }
   } finally {
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });
@@ -955,11 +904,7 @@ test("M3-5b get_records：聊天记录拍平展开（users 昵称/嵌套 depth/�
     assert.equal(nope.isError, true);
     assert.ok(nope.content[0]!.text.includes("records_count=0"));
   } finally {
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });
@@ -1067,11 +1012,7 @@ test("M3-6 get_media：图像块返回（多模态）；非图片/越界/缺消�
     assert.ok(miss.content[0]!.text.includes("search"));
   } finally {
     globalThis.fetch = realFetch;
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });
@@ -1155,11 +1096,7 @@ test("M3-6b 内联 data:URL 附件：工具输出不回显 base64 载荷（带�
       .get() as { attachments_json: string };
     assert.equal(row.attachments_json.includes(payload), true);
   } finally {
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });
@@ -1220,11 +1157,7 @@ test("M3-7 自己发的消息（direction=1 补记）author.self=true，防模�
       "群身份不进消息流（要查走 get_info 名册）",
     );
   } finally {
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });
@@ -1381,11 +1314,7 @@ test("M3-8 单聊读取面：get_new 水位/search/browse/get_info 走 c2c 缓�
       "无缓存但开关记录裁决 chat：不报错、返回空页",
     );
   } finally {
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });
@@ -1441,11 +1370,7 @@ test("M3-9 ID 缩写：输出唯一前缀缩写；入参缩写/全量皆反解�
       "错误列出歧义候选数",
     );
   } finally {
-    try {
-      await client?.close();
-    } catch {
-      /* 已关闭则忽略 */
-    }
+    await closeMcpClient(client);
     await fx.close();
   }
 });

@@ -12,11 +12,11 @@ import { BotRegistry } from "../src/bots";
 import { createLogger } from "../src/utils/logger";
 import { Sender } from "../src/sender";
 import type { ConnectorNet } from "@qsense/connector-sdk";
-import { buildServer } from "../src/server/http";
 import { Repo } from "../src/store/repo";
 import { TtsError, synthesizeSpeech, ttsEndpoint } from "../src/tts";
 import { runTool } from "../src/tools/defs";
 import { makeFakeRuntime } from "./helpers/qq-runtime";
+import { startHost, withHost } from "./helpers/host";
 import { makeTestDb, type TestDb } from "./helpers/db";
 
 const BOT = "10001";
@@ -172,39 +172,24 @@ interface HttpFixture {
 }
 
 async function setupHttp(): Promise<HttpFixture> {
-  const t = makeTestDb("qqbot-tts-http-");
-  const { db, repo } = t;
-  repo.ensureRuntime();
-  repo.setAdminToken(TOKEN);
-  const registry = new BotRegistry({ db });
-  await registry.add({ credentials: { appid: BOT, secret: "s1" }, name: "tts-bot" });
   // 假上游按请求的 response_format 回对应格式（魔数校验按格式分支，须一致）
   const tts = fakeTts((_url, body) =>
     body.response_format === "mp3" ? okMp3() : okWav(),
   );
-  const fxRuntime = makeFakeRuntime({ db, repo, registry });
-  const app = buildServer({
-    log: createLogger("error"),
-    db,
-    repo,
-    version: "0.2.0",
-    registry,
-    connectors: fxRuntime.runtime,
-    botStatuses: () => [],
-    ttsDeps: { fetchImpl: tts },
-  });
-  await app.listen({ port: 0, host: "127.0.0.1" });
-  const addr = app.server.address();
-  const port = typeof addr === "object" && addr !== null ? addr.port : 0;
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    tts,
-    repo,
-    close: async () => {
-      await app.close();
-      t.close();
+  const fx = await startHost({
+    prefix: "qqbot-tts-http-",
+    adminToken: TOKEN,
+    bots: [{ credentials: { appid: BOT, secret: "s1" }, name: "tts-bot" }],
+    deps: ({ db, repo, registry }) => {
+      const fxRuntime = makeFakeRuntime({ db, repo, registry });
+      return {
+        connectors: fxRuntime.runtime,
+        botStatuses: () => [],
+        ttsDeps: { fetchImpl: tts },
+      };
     },
-  };
+  });
+  return { baseUrl: fx.baseUrl, tts, repo: fx.repo, close: fx.close };
 }
 
 const auth = (): Record<string, string> => ({
@@ -339,50 +324,39 @@ test("tts 集成：test 试听（草稿优先/回退已存/未配置 400/上游 
   }
 
   // 上游 500 → 502 + 可操作文案
-  const t = makeTestDb("qqbot-tts-502-");
-  try {
-    const { db, repo } = t;
-    repo.ensureRuntime();
-    repo.setAdminToken(TOKEN);
-    repo.setTtsConfig({
-      base_url: "https://dead.example.com",
-      api_key: "k",
-      model: "m",
-      voice: "v",
-    });
-    const registry = new BotRegistry({ db });
-    await registry.add({ credentials: { appid: BOT, secret: "s" }, name: "n" });
-    const fxRuntime = makeFakeRuntime({ db, repo, registry });
-    const app = buildServer({
-      log: createLogger("error"),
-      db,
-      repo,
-      version: "0.2.0",
-      registry,
-      connectors: fxRuntime.runtime,
-      botStatuses: () => [],
-      ttsDeps: {
-        fetchImpl: fakeTts(() => new Response("boom", { status: 500 })),
+  await withHost(
+    {
+      prefix: "qqbot-tts-502-",
+      adminToken: TOKEN,
+      bots: [{ credentials: { appid: BOT, secret: "s" }, name: "n" }],
+      deps: ({ db, repo, registry }) => {
+        const fxRuntime = makeFakeRuntime({ db, repo, registry });
+        return {
+          connectors: fxRuntime.runtime,
+          botStatuses: () => [],
+          ttsDeps: {
+            fetchImpl: fakeTts(() => new Response("boom", { status: 500 })),
+          },
+        };
       },
-    });
-    await app.listen({ port: 0, host: "127.0.0.1" });
-    const addr = app.server.address();
-    const port = typeof addr === "object" && addr !== null ? addr.port : 0;
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/ui/api/tts/test`, {
+    },
+    async (fx) => {
+      // test 端点读已存配置决定是否打上游——先落配置再请求（服务端按需读库，时序无关）
+      fx.repo.setTtsConfig({
+        base_url: "https://dead.example.com",
+        api_key: "k",
+        model: "m",
+        voice: "v",
+      });
+      const res = await fetch(`${fx.baseUrl}/ui/api/tts/test`, {
         method: "POST",
         headers: auth(),
         body: "{}",
       });
       assert.equal(res.status, 502);
       assert.match(((await res.json()) as { error: string }).error, /500/);
-    } finally {
-      await app.close();
-      t.close();
-    }
-  } finally {
-    t.close();
-  }
+    },
+  );
 });
 
 test("tts 集成：settings 的 tts_enabled 批量开关（回读 + 无效项 400）", async () => {

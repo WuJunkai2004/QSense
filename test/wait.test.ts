@@ -4,11 +4,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { makeTestDb, type TestDb } from "./helpers/db";
+import { type TestDb } from "./helpers/db";
 import { saveTestMessage } from "./helpers/fixtures";
+import { startHost } from "./helpers/host";
 import { ConnectorRegistry } from "@qsense/connector-sdk";
 import { createQqConnector } from "@qsense/connector-qq";
-import { buildServer } from "../src/server/http";
 import { createLogger } from "../src/utils/logger";
 import {
   WaitHub,
@@ -70,47 +70,28 @@ function publishOf(hub: WaitHub, repo: Repo) {
 }
 
 async function setupFixture(opts: { maxWaitersPerBot?: number } = {}): Promise<Fixture> {
-  const t = makeTestDb("qqbot-wait-test-");
-  const { db, repo } = t;
-  repo.ensureRuntime();
-  repo.setGroupSwitch(APPID, GROUP, true); // 群注册表：listConversations 群侧权威源
-  const registry = new BotRegistry({ db });
-  await registry.add({
-    credentials: { appid: APPID, secret: "s" },
-    name: "t",
-    allowGroups: [GROUP],
-  });
-  const agentToken = registry.rotateToken(APPID);
-  const hub = new WaitHub({
-    repo,
-    log: createLogger("error"),
-    debounceMs: 30,
-    ...(opts.maxWaitersPerBot !== undefined
-      ? { maxWaitersPerBot: opts.maxWaitersPerBot }
-      : {}),
-  });
-  const app = buildServer({
-    log: createLogger("error"),
-    db,
-    repo,
-    registry,
+  const fx = await startHost({
+    prefix: "qqbot-wait-test-",
     version: "0.1.0",
-    wait: hub,
-  });
-  await app.listen({ port: 0, host: "127.0.0.1" });
-  const addr = app.server.address();
-  const port = typeof addr === "object" && addr !== null ? addr.port : 0;
-  return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    agentToken,
-    hub,
-    repo,
-    db,
-    close: async () => {
-      app.server.closeAllConnections?.(); // 断掉 undici keep-alive 连接，close 即刻返回
-      await app.close();
-      t.close();
+    bots: [
+      { credentials: { appid: APPID, secret: "s" }, name: "t", allowGroups: [GROUP] },
+    ],
+    wait: {
+      debounceMs: 30,
+      ...(opts.maxWaitersPerBot !== undefined
+        ? { maxWaitersPerBot: opts.maxWaitersPerBot }
+        : {}),
     },
+  });
+  // 群注册表：listConversations 群侧权威源（服务端按需读库，启动后写时序无关）
+  fx.repo.setGroupSwitch(APPID, GROUP, true);
+  return {
+    baseUrl: fx.baseUrl,
+    agentToken: fx.agentTokens[APPID]!,
+    hub: fx.wait!,
+    repo: fx.repo,
+    db: fx.db,
+    close: fx.close,
   };
 }
 
