@@ -13,7 +13,7 @@ import type { DB } from "../store/db";
 import { Repo } from "../store/repo";
 import { bearerOk, createMcpHandler } from "../tools/mcp";
 import { registerUiRoutes } from "./ui";
-import { DOCS_MARKDOWN } from "./docs";
+import { buildLlmsDoc } from "./docs";
 import { formatZodIssues } from "@qsense/connector-sdk";
 import { z } from "zod";
 import {
@@ -174,10 +174,13 @@ export function buildServer(deps: ServerDeps) {
     },
   });
 
-  // —— 文档面：AI 自举入口（llms.txt 协议；调用契约全量在案，无密钥内容，不鉴权）——
-  app.get("/llms.txt", async (_req, reply) => {
+  // —— 文档面：AI 自举入口（llmstxt.org v2.1 规范；调用契约全量在案，无密钥内容，
+  // 不鉴权）。Base URL 按请求 Host 现算：agent 用什么地址访问就回什么地址，
+  // 规范定义该行用于解析相对链接。插件平台页注册条目将来落细节区之后的
+  // H2 file list（设计见 todo.md R2.5）。——
+  app.get("/llms.txt", async (req, reply) => {
     reply.type("text/markdown; charset=utf-8");
-    return DOCS_MARKDOWN;
+    return buildLlmsDoc(`http://${req.headers.host ?? "127.0.0.1:8787"}/`);
   });
 
   // —— AI 友好根路径：GET / 不承载资源，固定 404 指向 llms.txt；其余未知路径

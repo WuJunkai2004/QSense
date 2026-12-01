@@ -1,12 +1,17 @@
-// GET /llms.txt 返回的调用契约（text/markdown；llms.txt 协议形态：H1 标题 +
-// 摘要引用块 + H2 分节，单一自足文件）。受众是 AI 智能体与写胶水脚本的人类：
-// 把 /register（无 UI 注册）与 /wait 的完整调用方法（鉴权/参数/filter 真值表/
-// 响应/curl 配方/宿主集成两模式）放在网关自身，任何宿主拿到地址即可自举，无需
-// 外部文档。AI 友好约定：根路径 GET / 固定 404 指向本文件（其余未知路径保持
-// Fastify 缺省文案）——见 http.ts。内容语言为英文（面向机器消费者；代码注释
-// 仍为中文）。
+// GET /llms.txt 返回的调用契约（text/markdown；llmstxt.org v2.1 规范形态）。
+// 规范结构次序：H1 标题（唯一必需节）→ 摘要引用块 → 可选 `Base URL:` 行 →
+// 细节区（段落/列表/代码块/H3+ 子标题；**H1 与 H2 是保留字**）→ H2 分节 =
+// file list（`- [名称](url): 备注`）——插件平台页注册条目将来落在这里
+// （设计见 todo.md R2.5，本轮尚未开放）。Base URL 按请求 Host 现算：agent 用
+// 什么地址访问就回什么地址，索引里的相对链接靠它解析。
+// 受众是 AI 智能体与写胶水脚本的人类：把 /register（无 UI 注册）与 /wait 的
+// 完整调用方法（鉴权/参数/filter 清单/响应/curl 配方/宿主集成两模式）放在
+// 网关自身，任何宿主拿到地址即可自举，无需外部文档。AI 友好约定：根路径
+// GET / 固定 404 指向本文件（其余未知路径保持 Fastify 缺省文案）——见 http.ts。
+// 内容语言为英文（面向机器消费者；代码注释仍为中文）。
 
-export const DOCS_MARKDOWN = `# QSense Gateway
+export function buildLlmsDoc(baseUrl: string): string {
+  return `# QSense Gateway
 
 > Multi-platform chatbot gateway: QQ / Telegram / WeChat (iLink) official bot
 > accounts in one process, exposed to AI agents as an MCP (Model Context
@@ -14,6 +19,8 @@ export const DOCS_MARKDOWN = `# QSense Gateway
 > endpoint (\`POST /wait\`) and a machine registration channel
 > (\`POST /register\`). Official platform APIs only; no injection clients and
 > no unofficial protocol bridges.
+
+Base URL: ${baseUrl}
 
 This page is the complete calling contract, served by the gateway itself so
 that any host — an AI agent runtime, a glue script, a scheduler — can
@@ -23,18 +30,19 @@ surface, errors are JSON of the shape \`{"error": "<cause>"}\` where the
 message names the offending field. The examples below assume the default
 address \`127.0.0.1:8787\` (override via \`host\`/\`port\` in \`config.toml\`).
 
-## Endpoints
+### Endpoints
 
-| Endpoint | Purpose | Auth |
-|---|---|---|
-| \`POST /mcp\` | MCP tool surface (Streamable HTTP, JSON-RPC 2.0): \`list_all\` / \`get_new\` / \`send\` / … | Bearer **agent_token** (one per bot) |
-| \`POST /wait\` | Long-poll wake-up: returns as soon as new messages match your filter (detailed below) | Bearer **agent_token** (same token as \`/mcp\`) |
-| \`POST /register\` | Register a new bot without the web UI; returns a one-time agent_token | Bearer **admin token** |
-| \`GET /llms.txt\` | This document | none |
-| \`GET /healthz\` | Liveness probe | none |
-| \`/ui\` | Admin web UI (browser) | admin token |
+- \`POST /mcp\` — MCP tool surface (Streamable HTTP, JSON-RPC 2.0): \`list_all\` /
+  \`get_new\` / \`send\` / … Auth: Bearer **agent_token** (one per bot).
+- \`POST /wait\` — long-poll wake-up: returns as soon as new messages match
+  your filter (below). Auth: Bearer **agent_token** (same token as \`/mcp\`).
+- \`POST /register\` — register a new bot without the web UI; returns a
+  one-time agent_token. Auth: Bearer **admin token**.
+- \`GET /llms.txt\` — this document. No auth.
+- \`GET /healthz\` — liveness probe. No auth.
+- \`/ui\` — admin web UI (browser). Auth: admin token.
 
-## Authentication: two tokens, strict separation
+### Authentication: two tokens, strict separation
 
 - **agent_token** — works on \`/mcp\` and \`/wait\` only. One token = one bot.
 - **admin token** — works on \`/ui/api\` and \`/register\` only.
@@ -44,7 +52,7 @@ address \`127.0.0.1:8787\` (override via \`host\`/\`port\` in \`config.toml\`).
 - When a bot's "MCP access" toggle is off, every \`/mcp\` and \`/wait\` request
   with that bot's token is rejected with **403**.
 
-## MCP tool surface
+### MCP tool surface
 
 Every bot exposes the same 12 base tools via \`tools/list\`. Each tool carries
 its own detailed guidance in its description — that description is the
@@ -67,14 +75,13 @@ authority; this is only the map:
   (QQ bots = 13 tools; Telegram / WeChat bots = 12). Calling an extension that
   does not belong to your bot's platform returns an actionable error naming
   the owning platform.
+- Conversation ids: tool outputs use **unique even-length prefix
+  abbreviations** of user/group ids (unique across all ids known to this
+  bot); tool inputs accept both the abbreviation and the full id — the server
+  resolves them automatically. An ambiguous abbreviation is rejected with a
+  400 that lists the candidates.
 
-Conversation ids: tool outputs use **unique even-length prefix abbreviations**
-of user/group ids (unique across all ids known to this bot); tool inputs
-accept both the abbreviation and the full id — the server resolves them
-automatically. An ambiguous abbreviation is rejected with a 400 that lists the
-candidates.
-
-## POST /register — machine registration (management plane)
+### POST /register — machine registration (management plane)
 
 Registration is deliberately **not** an MCP tool: it returns a one-time
 agent_token and is a human operations decision — **agents must not
@@ -82,7 +89,7 @@ self-register** from inside a conversation. Use the WebUI "add bot" flow when
 a UI is available; use this endpoint in headless environments (first VPS
 deploy, scripted bootstrap).
 
-### Request
+#### Request
 
 \`\`\`
 POST /register
@@ -92,14 +99,15 @@ Content-Type: application/json
 { "platform": "qq", "credentials": { "appid": "…", "secret": "…" }, "name": "Yanan", "auth_level": "uncertified" }
 \`\`\`
 
-| Field | Type | Default | Meaning |
-|---|---|---|---|
-| \`platform\` | string | \`"qq"\` | Platform id; must be declared in \`config.toml\` \`[connectors.*]\` (undeclared platforms are hard-rejected) |
-| \`credentials\` | object | **required** | Platform credential key-value pairs; the shape is declared authoritatively by that platform's connector (see below) |
-| \`name\` | string | account id | Display name |
-| \`auth_level\` | string | \`uncertified\` | QQ semantics — proactive-message budget: \`certified\` = 60/min, \`uncertified\` = 30/min |
+- \`platform\` (string, default \`"qq"\`): platform id; must be declared in
+  \`config.toml\` \`[connectors.*]\` (undeclared platforms are hard-rejected).
+- \`credentials\` (object, **required**): platform credential key-value pairs;
+  the shape is declared authoritatively by that platform's connector (below).
+- \`name\` (string, default = account id): display name.
+- \`auth_level\` (string, default \`uncertified\`): QQ semantics —
+  proactive-message budget: \`certified\` = 60/min, \`uncertified\` = 30/min.
 
-### Credential shapes (declared authoritatively per connector)
+#### Credential shapes (declared authoritatively per connector)
 
 - QQ: \`{"appid": "…", "secret": "…"}\` — from q.qq.com → developer settings.
 - Telegram: \`{"appid": "<numeric bot id>", "token": "<BotFather token, e.g.
@@ -116,7 +124,7 @@ check** (connector \`verifyCredential\` — credentials that fail the official
 check are never persisted), then persists the bot and immediately brings its
 gateway connection up.
 
-### Response
+#### Response
 
 \`\`\`json
 { "ok": true, "bot": { "appid": "1905935479", "platform": "qq", "name": "Yanan" }, "agent_token": "<48 hex chars, returned only once>", "note": "<save it now; rotate on the WebUI settings page if lost>" }
@@ -127,7 +135,7 @@ verification rejected / bot already registered / malformed credentials /
 invalid \`auth_level\` — the message names the specific cause); 501
 registration subsystem not assembled.
 
-### curl
+#### curl
 
 \`\`\`bash
 curl -sS -X POST http://127.0.0.1:8787/register \\
@@ -138,7 +146,7 @@ curl -sS -X POST http://127.0.0.1:8787/register \\
 
 Use the returned \`agent_token\` to connect to \`/mcp\` and \`/wait\` (above).
 
-## POST /wait — long-poll event wake-up
+### POST /wait — long-poll event wake-up
 
 **Architecture contract (read this first)**: the gateway only emits events
 plus an unread snapshot; it **never launches any agent**. Who consumes this
@@ -147,7 +155,7 @@ in-host background task) is entirely the host's business. After waking, still
 consume messages through the MCP \`get_new\` tool (pull marks read — no
 duplicates); \`/wait\` only answers "when is it worth checking".
 
-### Request
+#### Request
 
 \`\`\`
 POST /wait
@@ -157,21 +165,25 @@ Content-Type: application/json
 { "filter": {...}, "hold": 30 }
 \`\`\`
 
-| Field | Type | Default | Meaning |
-|---|---|---|---|
-| \`filter\` | object, or array of objects | \`{}\` (match all) | Filter; an array = OR across objects (DNF), max 10 items |
-| \`hold\` | integer seconds, 1–600 | 30 | How long to hang; if nothing matches by the deadline, returns \`{"timeout": true}\` |
+- \`filter\` (object, or array of objects; default \`{}\` = match all): filter;
+  an array = OR across objects (DNF), max 10 items.
+- \`hold\` (integer seconds, 1–600; default 30): how long to hang; if nothing
+  matches by the deadline, returns \`{"timeout": true}\`.
 
-### Filter predicates
+#### Filter predicates
 
 Fields AND within one object; entries OR within an array field:
 
-| Field | Type | Meaning |
-|---|---|---|
-| \`scope\` | \`"group"\\|"chat"\` | Match only group chats / only private chats |
-| \`sessions\` | string[] ≤50 | Conversation-id whitelist (= \`list_all\`'s \`conversations[].id\`; a private-chat id is the peer's openid) |
-| \`authors\` | string[] ≤50 | Author openid whitelist — **this person matches wherever they speak** |
-| \`mention\` | \`true\` | "Someone is calling me": an @ of this bot in a group, or any private message |
+- \`scope\` (\`"group"\` or \`"chat"\`): match only group chats / only private
+  chats.
+- \`sessions\` (string array, ≤50): conversation-id whitelist (= \`list_all\`'s
+  \`conversations[].id\`; a private-chat id is the peer's openid).
+- \`authors\` (string array, ≤50): author openid whitelist — **this person
+  matches wherever they speak**.
+- \`mention\` (\`true\`): "someone is calling me" — an @ of this bot in a
+  group, or any private message.
+
+Notes:
 
 - \`sessions\`/\`authors\` ids accept full openids **or their unique prefix
   abbreviations** (same form as tool outputs; the server resolves them
@@ -187,20 +199,20 @@ Fields AND within one object; entries OR within an array field:
   matches — prefer waking over missing). On Telegram it is decided by
   comparing against the \`getMe\` identity — exact.
 
-### Common filter recipes
+#### Common filter recipes
 
-| Goal | filter |
-|---|---|
-| Wake on any message | \`{}\` (or omit) |
-| A person's private chat | \`{"sessions":["<openid>"]}\` |
-| @-mentions in one specific group | \`{"sessions":["<group id>"],"mention":true}\` |
-| @-mentions in any group | \`{"scope":"group","mention":true}\` |
-| Someone is calling me (group @ or any private message) | \`{"mention":true}\` |
-| A person speaking anywhere | \`{"authors":["<openid>"]}\` |
-| All messages in one specific group | \`{"sessions":["<group id>"]}\` |
-| Group-A @ **or** the boss DMs me | \`[{"scope":"group","mention":true},{"scope":"chat","authors":["<boss openid>"]}]\` |
+- Wake on any message: \`{}\` (or omit).
+- A person's private chat: \`{"sessions":["<openid>"]}\`.
+- @-mentions in one specific group:
+  \`{"sessions":["<group id>"],"mention":true}\`.
+- @-mentions in any group: \`{"scope":"group","mention":true}\`.
+- Someone is calling me (group @ or any private message): \`{"mention":true}\`.
+- A person speaking anywhere: \`{"authors":["<openid>"]}\`.
+- All messages in one specific group: \`{"sessions":["<group id>"]}\`.
+- Group-A @ **or** the boss DMs me:
+  \`[{"scope":"group","mention":true},{"scope":"chat","authors":["<boss openid>"]}]\`.
 
-### Response
+#### Response
 
 **Hit** (HTTP 200, the long poll returns early):
 
@@ -232,7 +244,7 @@ seconds (valid JSON leading whitespace — parsing is unaffected) so the
 connection survives NAT/proxy idle timeouts and broken links surface
 immediately. With curl, set \`--max-time\` slightly above \`hold\`.
 
-### curl
+#### curl
 
 Hang for 55 seconds; wake only when someone is calling me:
 
@@ -259,7 +271,7 @@ while true; do
 done
 \`\`\`
 
-### Host integration patterns
+#### Host integration patterns
 
 1. **External daemon**: the \`while\` loop above, run as a systemd service. The
    gateway does not know the script exists.
@@ -272,7 +284,7 @@ done
    double wake-ups are harmless — consumption is idempotent via the \`get_new\`
    watermark (the second consumer sees unread = 0 and exits idle).
 
-## Boundaries
+### Boundaries
 
 - A bot with \`receive_enabled=0\`: the gateway is not connected to that
   platform, so no events are produced — \`/wait\` only ever times out.
@@ -282,3 +294,4 @@ done
 - \`/wait\` is not part of the MCP tool surface and does not count toward the
   12 + platform-extension tool list.
 `;
+}

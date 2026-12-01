@@ -393,6 +393,7 @@ test("W-14 GET /llms.txt：AI 自举契约（llms.txt 协议）+ 根路径 404 �
     assert.match(resp.headers.get("content-type") ?? "", /text\/markdown/);
     const text = await resp.text();
     for (const needle of [
+      "Base URL: ",
       "/wait",
       "filter",
       "get_new",
