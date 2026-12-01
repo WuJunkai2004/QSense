@@ -108,30 +108,23 @@ export function createTelegramConnector(
       },
     },
     credentialSecrets: ["token"],
-    // AI 自举文档页：能力画像/凭据形状由宿主按声明面自动派生，这里只写
-    // 声明面表达不了的语义（H1 由宿主包裹，正文从 H2 起写）。
+    // AI 自举文档页：能力画像/凭据形状由宿主按声明面自动派生，这里只写声明面表达不了的语义（H1 由宿主包裹，正文从 H2 起写）。
     llms: {
       title: "Telegram platform notes",
       description:
         "send throttle, getMe mention identity, persistent poll offset, delivery guarantees",
       markdown: `## Sending details
 
-- Sends are throttled to at least 1.2s per bot (official ~1 message/s per
-  chat); bursts are spaced automatically by the connector.
-- Recall maps to the platform's deleteMessage API and obeys its own rules
-  (group admins can delete in groups; a bot can always delete its own
-  messages in private chats).
+- Sends are throttled to at least 1.2s per bot (official ~1 message/s per chat); bursts are spaced automatically by the connector.
+- Recall maps to the platform's deleteMessage API and obeys its own rules (group admins can delete in groups; a bot can always delete its own messages in private chats).
 
 ## Mention semantics
 
-- \`mention\` is decided by comparing @-targets against the bot's own identity
-  (\`getMe\`) — exact, no lenient fallback.
+- \`mention\` is decided by comparing @-targets against the bot's own identity (\`getMe\`) — exact, no lenient fallback.
 
 ## Delivery guarantees
 
-- Inbound updates are fetched by long polling with a persistent offset (state
-  kept per bot), so updates that arrive while the gateway is down are picked
-  up after restart, within the platform's retention window.
+- Inbound updates are fetched by long polling with a persistent offset (state kept per bot), so updates that arrive while the gateway is down are picked up after restart, within the platform's retention window.
 `,
     },
     tools: [],
