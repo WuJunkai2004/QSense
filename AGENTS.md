@@ -16,7 +16,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 2. **交付形态必须是 MCP Server**（Streamable HTTP + Bearer），常驻服务；不是 OpenCode 插件，不是 CLI。
 3. 事件接入**固定使用官方 WebSocket Gateway**（QQ，出站长连接，无需公网IP/域名/TLS；Resume 自动补发断线遗漏事件），**不使用 webhook 通道**；Telegram 用 getUpdates 长轮询；微信用 getupdates 长轮询（`get_updates_buf` 游标经 StatePort 持久化，断线续拉）。接入器与 MCP 同进程。
 4. 写操作（send/send_media/recall，request_upload 上传协商同门禁）**默认关闭**：总开关在 kv `settings:runtime`，群白名单在 bots 表 `allow_groups`，经 WebUI 设置页管理、即时落库生效；写工具必须硬拒绝未授权请求。sendAuto 群聊自动把 `<@openid>` 翻译为出站格式 `<qqbot-at-user id="…"/>` 并升级 markdown（msg_type=2）——仅命中 members 名册的 openid（含其唯一前缀缩写，名册内反解）才替换；`<@everyone>` 不自动翻译（需管理员+每日 1 次）。
-5. **工具面 = 基座恒定 12 + 本平台声明扩展**（QQ=+1 `quota`）。基座名单见 `src/tools/defs.ts`；平台扩展工具由连接器插件声明，per-session ToolRouter 按 `bots.platform` 聚合——每个 bot 只含自己平台的扩展（Telegram / 微信 bot=12 无 quota，QQ bot=13）；跨平台调用报归属文案。`POST /register`、`POST /wait`、`GET /llms.txt` 是 HTTP 管理/唤醒/文档面，**不是 MCP 工具**（不进 listTools 断言）；llms.txt 为 AI 自举契约（llms.txt 协议形态、英文），根路径 `GET /` 固定 404 返回 `See llms.txt for more information`（其余未知路径保持 Fastify 缺省 `Route GET:/xxx not found` 文案）。连接器插件经声明面可选 `llms` 字段注册平台细节页（`GET /llms/platforms/{id}.md`：声明面自动派生能力画像/扩展工具/凭据形状 + 插件正文；`/llms.txt` 尾部 H2 file list 索引条目，llmstxt.org v2.1；闸门校验 title≤80/description≤160/markdown≤4096/禁行首 H1）。整群删除只在 WebUI（`DELETE /ui/api/groups/:openid`，防消息注入诱导 agent 删数据）；注册是管理面操作，**不要**把删除或注册以任何理由加回工具面。
+5. **工具面 = 基座恒定 12 + 本平台声明扩展**（QQ=+1 `quota`）。基座名单见 `src/tools/defs.ts`；平台扩展工具由连接器插件声明，per-session ToolRouter 按 `bots.platform` 聚合——每个 bot 只含自己平台的扩展（Telegram / 微信 bot=12 无 quota，QQ bot=13）；跨平台调用报归属文案。`POST /register`、`POST /wait`、`GET /llms.txt` 是 HTTP 管理/唤醒/文档面，**不是 MCP 工具**（不进 listTools 断言）；llms.txt 为 AI 自举**快速索引**（llmstxt.org v2.1 形态、英文：H1 + 引用块 + `Base URL:` 行 + H2 file list；规范哲学 = 索引小到能整体进上下文，**本页只放链接不放正文**），完整调用契约在细节页 `GET /llms/{mcp,wait,register}.md`；根路径 `GET /` 固定 404 返回 `See llms.txt for more information`（其余未知路径保持 Fastify 缺省 `Route GET:/xxx not found` 文案）。连接器插件经声明面可选 `llms` 字段注册平台细节页（`GET /llms/platforms/{id}.md`：声明面自动派生能力画像/扩展工具/凭据形状 + 插件正文；宿主只在 `/llms.txt` 的 `## Platform notes` 节追加一条索引行；闸门校验 title≤80/description≤160/markdown≤4096/禁行首 H1）。排版纪律：markdown/llms 正文**一段/条一行，禁手动折行**——AI 按 grep 整行匹配，人类阅读器自带软换行。整群删除只在 WebUI（`DELETE /ui/api/groups/:openid`，防消息注入诱导 agent 删数据）；注册是管理面操作，**不要**把删除或注册以任何理由加回工具面。
 6. 用户身份只有 open_id（bot 维度隔离，不可逆），**禁止**尝试获取/存储真实QQ号 / 微信号（微信侧只有 iLink 用户 id）；所有缓存表主键含 `bot_id`。
 
 ## 架构速览
@@ -125,25 +125,13 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 
 ## 类型系统纪律（B⁺ T6，2026-11-25 终态；设计权威 = `types.md`）
 
-- **三条零容忍（审计目标恒 0）**：禁 `unknown` 字面（含 `z.unknown()` / `[key: string]: unknown` /
-  `as unknown`）、禁万能字典（`JsonValue` / `Record<string, unknown|any|never>`）、禁 `object`
-  万能代指。验收：`node scripts/type-audit.mts`（any/unknown/万能字典/object/as 五类计数）。
-- **控制反转**（解决「异构声明 × 统一分发点」）：泛型在 SDK 工厂闭包内绑定，统一接口面非泛型，
-  core 只喂 JSON 文本——`webuiRoute`/`webuiJsonRoute<A>`（`handle(PluginWebuiInput)`）、
-  `pluginTool<A>`（`call(rawArgs)`）；基座工具 `defineTool<A>`（defs.ts）同型。
-- **字符串化边界**（core 不该懂的结构跨界的唯一形式）：`StatePort` 值=`JSON 文本`、
-  `NormalizedMessage.rawJson`、webui `rawBody`、工具 `rawArgs`——消费方 `parseJsonWith(schema)`
-  或 zod `safeParse` 收口；历史 kv 零迁移兼容。
-- **平台载荷类型隔离在插件**：core 只见最小契约（`RawEnvelope{platform}` / SDK message 类型）；
-  平台 wire 形状（QQ/TG/WX）永不进 core 签名。库输出的弱类型（`JSON.parse` any / SDK 的
-  `[x:string]: unknown`）在调用点立即过 schema 或在 proxy 点只做 `JSON.stringify`。
-- **库类型不抄进我们的签名**：用 `Parameters<>` / `z.infer` / `z.input<>` 提取（例：
-  qq/protocol/logmeta.ts 提取官方 logger meta、mcp.ts `Parameters<handleRequest>[2]`、
-  `Parameters<typeof fetch>[0]`）。
-- **错误边界**：显式参数收 `Error`，catch 点 `e instanceof Error ? e : new Error(String(e))`
-  窄化后传入；鸭子类型（跨包 ConnectorError）用 `in` 运行时窄化取 status，不写 `as`。
-- 语言级例外（不写违禁字面，不算标注）：catch 变量、`assert.rejects` 回调参数、
-  `JSON.parse`/动态 `import()` 返回 any——立即 schema 化或 typeof 现场窄化。
+- **三条零容忍（审计目标恒 0）**：禁 `unknown` 字面（含 `z.unknown()` / `[key: string]: unknown` / `as unknown`）、禁万能字典（`JsonValue` / `Record<string, unknown|any|never>`）、禁 `object` 万能代指。验收：`node scripts/type-audit.mts`（any/unknown/万能字典/object/as 五类计数）。
+- **控制反转**（解决「异构声明 × 统一分发点」）：泛型在 SDK 工厂闭包内绑定，统一接口面非泛型，core 只喂 JSON 文本——`webuiRoute`/`webuiJsonRoute<A>`（`handle(PluginWebuiInput)`）、`pluginTool<A>`（`call(rawArgs)`）；基座工具 `defineTool<A>`（defs.ts）同型。
+- **字符串化边界**（core 不该懂的结构跨界的唯一形式）：`StatePort` 值=`JSON 文本`、`NormalizedMessage.rawJson`、webui `rawBody`、工具 `rawArgs`——消费方 `parseJsonWith(schema)` 或 zod `safeParse` 收口；历史 kv 零迁移兼容。
+- **平台载荷类型隔离在插件**：core 只见最小契约（`RawEnvelope{platform}` / SDK message 类型）；平台 wire 形状（QQ/TG/WX）永不进 core 签名。库输出的弱类型（`JSON.parse` any / SDK 的 `[x:string]: unknown`）在调用点立即过 schema 或在 proxy 点只做 `JSON.stringify`。
+- **库类型不抄进我们的签名**：用 `Parameters<>` / `z.infer` / `z.input<>` 提取（例：qq/protocol/logmeta.ts 提取官方 logger meta、mcp.ts `Parameters<handleRequest>[2]`、`Parameters<typeof fetch>[0]`）。
+- **错误边界**：显式参数收 `Error`，catch 点 `e instanceof Error ? e : new Error(String(e))` 窄化后传入；鸭子类型（跨包 ConnectorError）用 `in` 运行时窄化取 status，不写 `as`。
+- 语言级例外（不写违禁字面，不算标注）：catch 变量、`assert.rejects` 回调参数、`JSON.parse`/动态 `import()` 返回 any——立即 schema 化或 typeof 现场窄化。
 - `SDK_VERSION` = **2.5.0**（2.5.0 = additive：可选 `llms` 声明面字段——插件 AI 自举平台页注册，非破坏）；三包 sdkRange `^2.0.0` 兼容。
 
 ## 测试与验收
@@ -219,6 +207,7 @@ npm run dev        # build + node --watch
 
 - 文件编辑一律用 read+edit 工具，**禁 shell heredoc 改文件**。
 - 长标识符/接口名以 `tsc --noEmit` 和测试为事实校验，不凭记忆。
+- markdown/llms 正文一段/条一行，禁手动折行（AI grep 整行匹配；人类阅读器软换行）。
 
 ## 禁止事项
 

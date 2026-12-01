@@ -409,7 +409,7 @@ test("W-13 防抖聚合：同会话窗口内两条消息只醒一次", async () 
   }
 });
 
-test("W-14 GET /llms.txt：AI 自举契约（llms.txt 协议）+ 根路径 404 指向", async () => {
+test("W-14 GET /llms.txt：AI 自举快速索引（llms.txt 协议）+ 根路径 404 指向", async () => {
   const fx = await setupFixture();
   try {
     const resp = await fetch(`${fx.baseUrl}/llms.txt`);
@@ -418,19 +418,23 @@ test("W-14 GET /llms.txt：AI 自举契约（llms.txt 协议）+ 根路径 404 �
     const text = await resp.text();
     for (const needle of [
       "Base URL: ",
-      "/wait",
-      "filter",
-      "get_new",
-      "Bearer",
-      "hold",
-      "register",
-      "mention",
+      // 快速索引形态：本页只放链接，完整契约在细节页（/llms/{mcp,wait,register}.md）
+      "## API reference",
+      "[MCP tool surface](llms/mcp.md):",
+      "[POST /wait — long-poll event wake-up](llms/wait.md):",
+      "[POST /register — machine registration](llms/register.md):",
       // H2 file list 节（插件注册条目，方案 B）
       "## Platform notes",
       "[QQ platform notes](llms/platforms/qq.md):",
     ]) {
       assert.ok(text.includes(needle), `docs 缺少 ${needle}`);
     }
+    // 排版纪律：引用块摘要与导读段整段一行（AI grep 整行匹配，禁手动折行）
+    assert.match(
+      text,
+      /^> Multi-platform chatbot gateway[^\n]+no unofficial protocol bridges\.$/m,
+    );
+    assert.match(text, /^Quick index only[^\n]+admin web UI, admin token\)\.$/m);
     // AI 友好 404：根路径 / 固定返回指向 llms.txt 的文案
     const root = await fetch(`${fx.baseUrl}/`);
     assert.equal(root.status, 404);
@@ -584,6 +588,59 @@ test("W-17 /llms/platforms：插件平台页（声明面派生 + llms 正文）+
       /Route GET:\/llms\/platforms\/ghost\.md not found/,
     );
     const noExt = await fetch(`${fx.baseUrl}/llms/platforms/qq`);
+    assert.equal(noExt.status, 404);
+  } finally {
+    await fx.close();
+  }
+});
+
+test("W-18 /llms/{mcp,wait,register}.md：完整调用契约细节页 + 未知细节页缺省 404", async () => {
+  const fx = await setupFixture();
+  try {
+    // mcp.md：端点总览 + 双 token 鉴权 + 工具面地图
+    const mcp = await fetch(`${fx.baseUrl}/llms/mcp.md`);
+    assert.equal(mcp.status, 200);
+    const mcpText = await mcp.text();
+    assert.match(mcpText, /^# MCP tool surface$/m);
+    for (const needle of [
+      "Bearer",
+      "get_new",
+      "pull marks read",
+      "`quota`",
+      "prefix abbreviations",
+    ]) {
+      assert.ok(mcpText.includes(needle), `mcp.md 缺少 ${needle}`);
+    }
+    // wait.md：filter 词表/响应形状/curl 配方/宿主集成
+    const wait = await fetch(`${fx.baseUrl}/llms/wait.md`);
+    assert.equal(wait.status, 200);
+    const waitText = await wait.text();
+    assert.match(waitText, /^# POST \/wait — long-poll event wake-up$/m);
+    for (const needle of [
+      "filter",
+      "hold",
+      "mention",
+      "Keep-alive",
+      "Host integration patterns",
+    ]) {
+      assert.ok(waitText.includes(needle), `wait.md 缺少 ${needle}`);
+    }
+    // register.md：凭据形状/一次性 agent_token
+    const reg = await fetch(`${fx.baseUrl}/llms/register.md`);
+    assert.equal(reg.status, 200);
+    const regText = await reg.text();
+    for (const needle of [
+      "credential",
+      "auth_level",
+      "verifyCredential",
+      "agent_token",
+    ]) {
+      assert.ok(regText.includes(needle), `register.md 缺少 ${needle}`);
+    }
+    // 未知细节页 / 缺 .md 后缀 → Fastify 缺省 not-found 文案
+    const ghost = await fetch(`${fx.baseUrl}/llms/ghost.md`);
+    assert.equal(ghost.status, 404);
+    const noExt = await fetch(`${fx.baseUrl}/llms/wait`);
     assert.equal(noExt.status, 404);
   } finally {
     await fx.close();

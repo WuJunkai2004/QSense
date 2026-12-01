@@ -13,7 +13,13 @@ import type { DB } from "../store/db";
 import { Repo } from "../store/repo";
 import { bearerOk, createMcpHandler } from "../tools/mcp";
 import { registerUiRoutes } from "./ui";
-import { buildLlmsDoc, buildPlatformPage } from "./docs";
+import {
+  buildLlmsDoc,
+  buildMcpDoc,
+  buildPlatformPage,
+  buildRegisterDoc,
+  buildWaitDoc,
+} from "./docs";
 import { formatZodIssues } from "@qsense/connector-sdk";
 import { z } from "zod";
 import {
@@ -174,10 +180,11 @@ export function buildServer(deps: ServerDeps) {
     },
   });
 
-  // —— 文档面：AI 自举入口（llmstxt.org v2.1 规范；调用契约全量在案，无密钥内容，
-  // 不鉴权）。Base URL 按请求 Host 现算：agent 用什么地址访问就回什么地址，
-  // 规范定义该行用于解析相对链接。H2 file list 节由插件声明面 `llms` 聚合
-  // （ConnectorRegistry id 字典序，天然确定性）。——
+  // —— 文档面：AI 自举入口（llmstxt.org v2.1 规范）。/llms.txt 只是**快速索引**
+  // （规范哲学：索引小到能整体进上下文，细节在链接背后），无密钥内容，不鉴权。
+  // Base URL 按请求 Host 现算：agent 用什么地址访问就回什么地址，规范定义该行
+  // 用于解析相对链接。H2 file list 节由插件声明面 `llms` 聚合（ConnectorRegistry
+  // id 字典序，天然确定性）。——
   app.get("/llms.txt", async (req, reply) => {
     reply.type("text/markdown; charset=utf-8");
     const platforms = (deps.connectors?.plugins.list() ?? [])
@@ -188,6 +195,21 @@ export function buildServer(deps: ServerDeps) {
         description: p.llms!.description ?? "",
       }));
     return buildLlmsDoc(`http://${req.headers.host ?? "127.0.0.1:8787"}/`, platforms);
+  });
+
+  // —— 契约细节页：完整调用契约在 /llms.txt 链接指向的静态页（不鉴权、无密钥
+  // 内容）；未知页 / 缺 .md 后缀保持 Fastify 缺省 not-found 文案。——
+  app.get("/llms/mcp.md", async (_req, reply) => {
+    reply.type("text/markdown; charset=utf-8");
+    return buildMcpDoc();
+  });
+  app.get("/llms/wait.md", async (_req, reply) => {
+    reply.type("text/markdown; charset=utf-8");
+    return buildWaitDoc();
+  });
+  app.get("/llms/register.md", async (_req, reply) => {
+    reply.type("text/markdown; charset=utf-8");
+    return buildRegisterDoc();
   });
 
   // —— 插件平台细节页：声明面自动派生（能力画像/扩展工具/凭据形状）+ 插件
