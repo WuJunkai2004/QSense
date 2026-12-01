@@ -1,87 +1,153 @@
-// GET /docs 返回的调用契约（text/markdown）。受众是 AI 智能体与写胶水脚本的
-// 人类：把 /register（无 UI 注册）与 /wait 的完整调用方法（鉴权/参数/filter
-// 真值表/响应/curl 配方/宿主集成两模式）放在网关自身，任何宿主拿到地址即可
-// 自举，无需外部文档。
+// GET /llms.txt 返回的调用契约（text/markdown；llms.txt 协议形态：H1 标题 +
+// 摘要引用块 + H2 分节，单一自足文件）。受众是 AI 智能体与写胶水脚本的人类：
+// 把 /register（无 UI 注册）与 /wait 的完整调用方法（鉴权/参数/filter 真值表/
+// 响应/curl 配方/宿主集成两模式）放在网关自身，任何宿主拿到地址即可自举，无需
+// 外部文档。AI 友好约定：根路径 GET / 固定 404 指向本文件（其余未知路径保持
+// Fastify 缺省文案）——见 http.ts。内容语言为英文（面向机器消费者；代码注释
+// 仍为中文）。
 
-export const DOCS_MARKDOWN = `# QSense Gateway API 文档
+export const DOCS_MARKDOWN = `# QSense Gateway
 
-QQ/Telegram 官方机器人 → MCP 多平台网关。同一进程暴露：
+> Multi-platform chatbot gateway: QQ / Telegram / WeChat (iLink) official bot
+> accounts in one process, exposed to AI agents as an MCP (Model Context
+> Protocol) server over Streamable HTTP — plus a long-poll event wake-up
+> endpoint (\`POST /wait\`) and a machine registration channel
+> (\`POST /register\`). Official platform APIs only; no injection clients and
+> no unofficial protocol bridges.
 
-| 端点 | 用途 | 鉴权 |
+This page is the complete calling contract, served by the gateway itself so
+that any host — an AI agent runtime, a glue script, a scheduler — can
+self-bootstrap from the address alone, with no external documentation. The
+root path \`GET /\` answers with a 404 whose message points here. On the HTTP
+surface, errors are JSON of the shape \`{"error": "<cause>"}\` where the
+message names the offending field. The examples below assume the default
+address \`127.0.0.1:8787\` (override via \`host\`/\`port\` in \`config.toml\`).
+
+## Endpoints
+
+| Endpoint | Purpose | Auth |
 |---|---|---|
-| \`POST /mcp\` | MCP 工具面（Streamable HTTP）：list_all / get_new / send 等 | Bearer **agent_token**（每 bot 一把） |
-| \`POST /wait\` | 长轮询事件唤醒：新消息命中过滤器即返回（本页重点） | Bearer **agent_token**（与 /mcp 同一把） |
-| \`POST /register\` | 注册新 bot（无 UI 时的机器通道），返回一次性 agent_token | Bearer **admin token** |
-| \`GET /docs\` | 本文档 | 无 |
-| \`GET /healthz\` | 存活探针 | 无 |
-| \`/ui\` | 管理界面 | admin token（浏览器） |
+| \`POST /mcp\` | MCP tool surface (Streamable HTTP, JSON-RPC 2.0): \`list_all\` / \`get_new\` / \`send\` / … | Bearer **agent_token** (one per bot) |
+| \`POST /wait\` | Long-poll wake-up: returns as soon as new messages match your filter (detailed below) | Bearer **agent_token** (same token as \`/mcp\`) |
+| \`POST /register\` | Register a new bot without the web UI; returns a one-time agent_token | Bearer **admin token** |
+| \`GET /llms.txt\` | This document | none |
+| \`GET /healthz\` | Liveness probe | none |
+| \`/ui\` | Admin web UI (browser) | admin token |
 
-**双 token 纪律**：agent_token 只通 \`/mcp\` 与 \`/wait\`；admin token 只通 \`/ui/api\` 与
-\`/register\`。token 来源：注册响应返回值（\`POST /register\` 或 WebUI 添加机器人，
-**仅此一次**）；丢失请在 WebUI 设置页轮换。bot 的「MCP 访问」开关关闭后，该 token 的
-\`/mcp\` 与 \`/wait\` 一律 403。
+## Authentication: two tokens, strict separation
 
----
+- **agent_token** — works on \`/mcp\` and \`/wait\` only. One token = one bot.
+- **admin token** — works on \`/ui/api\` and \`/register\` only.
+- Token source: returned **once** in the registration response (\`POST
+  /register\` or the WebUI "add bot" flow). If lost, rotate it on the WebUI
+  settings page; the old value is invalidated immediately.
+- When a bot's "MCP access" toggle is off, every \`/mcp\` and \`/wait\` request
+  with that bot's token is rejected with **403**.
 
-## POST /register —— 注册新 bot（无 UI 时的机器通道）
+## MCP tool surface
 
-注册是**管理面操作**：MCP 工具面不含注册工具——智能体不应在对话里自助注册 bot
-（返回值是一次性 agent_token，属人的运维决策）。有 WebUI 时走「添加机器人」；
-无 UI 环境（VPS 首次部署、脚本化自举）用本端点。
+Every bot exposes the same 12 base tools via \`tools/list\`. Each tool carries
+its own detailed guidance in its description — that description is the
+authority; this is only the map:
 
-### 请求
+- **Read**: \`list_all\` (all conversations with unread counts, newest first),
+  \`list_new\` (conversations with unread > 0), \`get_info\` (group roster /
+  peer profile), \`get_new\` (incremental fetch; **pull marks read** — the
+  server advances a per-conversation watermark, so repeated calls never
+  re-fetch), \`browse\` (timeline, optionally anchored around a message),
+  \`search\` (full-text search, Chinese-friendly), \`get_records\` (expand a
+  merged-forward chat record into its sub-messages), \`get_media\` (fetch an
+  image attachment as an MCP image block for multimodal models).
+- **Write** (disabled by default; dual gate = master switch + per-bot group
+  whitelist, both managed in the WebUI; unauthorized calls are hard-rejected):
+  \`send\`, \`send_media\`, \`request_upload\` (negotiates a one-time upload
+  ticket so file bytes are uploaded directly to the server and never enter the
+  model context), \`recall\`.
+- **Platform extensions** are declared by connector plugins: QQ adds \`quota\`
+  (QQ bots = 13 tools; Telegram / WeChat bots = 12). Calling an extension that
+  does not belong to your bot's platform returns an actionable error naming
+  the owning platform.
+
+Conversation ids: tool outputs use **unique even-length prefix abbreviations**
+of user/group ids (unique across all ids known to this bot); tool inputs
+accept both the abbreviation and the full id — the server resolves them
+automatically. An ambiguous abbreviation is rejected with a 400 that lists the
+candidates.
+
+## POST /register — machine registration (management plane)
+
+Registration is deliberately **not** an MCP tool: it returns a one-time
+agent_token and is a human operations decision — **agents must not
+self-register** from inside a conversation. Use the WebUI "add bot" flow when
+a UI is available; use this endpoint in headless environments (first VPS
+deploy, scripted bootstrap).
+
+### Request
 
 \`\`\`
 POST /register
 Authorization: Bearer <admin_token>
 Content-Type: application/json
 
-{ "platform": "qq", "credentials": { "appid": "…", "secret": "…" }, "name": "备注名", "auth_level": "uncertified" }
+{ "platform": "qq", "credentials": { "appid": "…", "secret": "…" }, "name": "Yanan", "auth_level": "uncertified" }
 \`\`\`
 
-| 字段 | 类型 | 缺省 | 说明 |
+| Field | Type | Default | Meaning |
 |---|---|---|---|
-| \`platform\` | string | \`"qq"\` | 平台 id；可用平台 = config.toml \`[connectors.*]\` 声明（未声明的平台硬拒） |
-| \`credentials\` | 对象 | **必填** | 平台凭据键值对，字段由该平台连接器声明权威（QQ=\`{appid, secret}\`，q.qq.com → 开发设置获取） |
-| \`name\` | string | 账号 id | 备注名 |
-| \`auth_level\` | string | \`uncertified\` | QQ 平台语义：主动消息频控预算 \`certified\`=60条/分、\`uncertified\`=30条/分 |
+| \`platform\` | string | \`"qq"\` | Platform id; must be declared in \`config.toml\` \`[connectors.*]\` (undeclared platforms are hard-rejected) |
+| \`credentials\` | object | **required** | Platform credential key-value pairs; the shape is declared authoritatively by that platform's connector (see below) |
+| \`name\` | string | account id | Display name |
+| \`auth_level\` | string | \`uncertified\` | QQ semantics — proactive-message budget: \`certified\` = 60/min, \`uncertified\` = 30/min |
 
-各平台凭据形状（由该平台连接器声明权威）：QQ=\`{"appid":"…","secret":"…"}\`；
-Telegram=\`{"appid":"<bot数字id>","token":"<BotFather token，形如 123456:AA-xxx>"}\`；
-微信=\`{"appid":"<ilink_bot_id 的安全形式：@ 与 . 替换为减号>","token":"<扫码下发的 bot_token>","base_url":"可选，账号实际 API 入口","owner_id":"可选，扫码人 id"}\`
-（微信推荐经 WebUI「扫码添加」完成绑定：凭据由扫码应答产出并经宿主中介直接注册）。
+### Credential shapes (declared authoritatively per connector)
 
-服务端先过**官方凭据校验**（平台连接器 verifyCredential，未过官方校验绝不入库），
-落库后自动拉起该 bot 的网关连接，返回：
+- QQ: \`{"appid": "…", "secret": "…"}\` — from q.qq.com → developer settings.
+- Telegram: \`{"appid": "<numeric bot id>", "token": "<BotFather token, e.g.
+  123456:AA-xxx>"}\`.
+- WeChat / iLink (experimental): \`{"appid": "<ilink bot id in safe form: @ and
+  . replaced by dashes>", "token": "<bot_token issued by QR pairing>",
+  "base_url": "<optional, the account's actual API entry>", "owner_id":
+  "<optional, pairing user id>"}\`. WeChat binding should go through the WebUI
+  QR-pairing flow: credentials are produced by the pairing handshake and
+  registered through the host directly.
+
+The server first verifies the credentials through the **official platform
+check** (connector \`verifyCredential\` — credentials that fail the official
+check are never persisted), then persists the bot and immediately brings its
+gateway connection up.
+
+### Response
 
 \`\`\`json
-{ "ok": true, "bot": { "appid": "1905935479", "platform": "qq", "name": "雅南" }, "agent_token": "<48hex，仅此一次>", "note": "…" }
+{ "ok": true, "bot": { "appid": "1905935479", "platform": "qq", "name": "Yanan" }, "agent_token": "<48 hex chars, returned only once>", "note": "<save it now; rotate on the WebUI settings page if lost>" }
 \`\`\`
 
-**错误**：401 admin token 缺失/错误；400 凭据校验被官方拒绝、bot 重复注册、
-credentials 形状非法、auth_level 非法（错误消息指出具体原因）。
+**Errors**: 401 admin token missing/wrong; 400 invalid request (official
+verification rejected / bot already registered / malformed credentials /
+invalid \`auth_level\` — the message names the specific cause); 501
+registration subsystem not assembled.
 
-### curl 配方
+### curl
 
 \`\`\`bash
 curl -sS -X POST http://127.0.0.1:8787/register \\
   -H "Authorization: Bearer $ADMIN_TOKEN" \\
   -H "Content-Type: application/json" \\
-  -d '{"platform":"qq","credentials":{"appid":"…","secret":"…"},"name":"雅南"}'
+  -d '{"platform":"qq","credentials":{"appid":"…","secret":"…"},"name":"Yanan"}'
 \`\`\`
 
-拿到 \`agent_token\` 后即可用它连接 \`/mcp\` 与 \`/wait\`（见上文）。
+Use the returned \`agent_token\` to connect to \`/mcp\` and \`/wait\` (above).
 
----
+## POST /wait — long-poll event wake-up
 
-## POST /wait —— 长轮询事件唤醒
+**Architecture contract (read this first)**: the gateway only emits events
+plus an unread snapshot; it **never launches any agent**. Who consumes this
+endpoint, when to wake up, and with which scheduler (cron / systemd / an
+in-host background task) is entirely the host's business. After waking, still
+consume messages through the MCP \`get_new\` tool (pull marks read — no
+duplicates); \`/wait\` only answers "when is it worth checking".
 
-**架构契约（先读这段）**：网关只负责「吐事件 + 未读快照」，**绝不拉起任何智能体**。
-谁消费本端点、何时唤醒、用什么调度器（cron / systemd / Codex 内部任务），全部是宿主
-侧的事。拿到事件后请**仍经 MCP \`get_new\` 按水位消费**（拉取即已读，不会重复）；
-\`/wait\` 只回答「什么时候值得去查」。
-
-### 请求
+### Request
 
 \`\`\`
 POST /wait
@@ -91,73 +157,84 @@ Content-Type: application/json
 { "filter": {...}, "hold": 30 }
 \`\`\`
 
-| 字段 | 类型 | 缺省 | 说明 |
+| Field | Type | Default | Meaning |
 |---|---|---|---|
-| \`filter\` | 对象或对象数组 | \`{}\`（all） | 过滤器；传数组 = 跨对象 OR（DNF），最多 10 项 |
-| \`hold\` | 整数秒 1-600 | 30 | 挂起时长；到点无命中返回 \`{timeout:true}\` |
+| \`filter\` | object, or array of objects | \`{}\` (match all) | Filter; an array = OR across objects (DNF), max 10 items |
+| \`hold\` | integer seconds, 1–600 | 30 | How long to hang; if nothing matches by the deadline, returns \`{"timeout": true}\` |
 
-**filter 四谓词**（单对象内跨字段 AND，数组字段内 OR）：
+### Filter predicates
 
-| 字段 | 类型 | 语义 |
+Fields AND within one object; entries OR within an array field:
+
+| Field | Type | Meaning |
 |---|---|---|
-| \`scope\` | \`"group"\\|\"chat\"\` | 只匹配群聊 / 只匹配私聊 |
-| \`sessions\` | string[] ≤50 | 会话 id 白名单（= \`list_all\` 返回的 \`conversations[].id\`；私聊 id 即对方 openid） |
-| \`authors\` | string[] ≤50 | 作者 openid 白名单（**此人无论在哪个会话发言都命中**） |
-| \`mention\` | true | 「有人在找我」：群里 @本bot，或任何私聊消息 |
+| \`scope\` | \`"group"\\|"chat"\` | Match only group chats / only private chats |
+| \`sessions\` | string[] ≤50 | Conversation-id whitelist (= \`list_all\`'s \`conversations[].id\`; a private-chat id is the peer's openid) |
+| \`authors\` | string[] ≤50 | Author openid whitelist — **this person matches wherever they speak** |
+| \`mention\` | \`true\` | "Someone is calling me": an @ of this bot in a group, or any private message |
 
-⚠️ **id 形态**：\`sessions\`/\`authors\` 里的 id 支持全量 openid 或其**唯一前缀缩写**（与
-工具输出一致，服务端自动反解）；歧义缩写报 400 并列候选。
+- \`sessions\`/\`authors\` ids accept full openids **or their unique prefix
+  abbreviations** (same form as tool outputs; the server resolves them
+  automatically). An ambiguous abbreviation is rejected with 400 + candidates.
+- **\`sessions\` vs \`authors\`**: \`{"sessions": ["<someone's openid>"]}\`
+  matches only the **private conversation with that person** — their messages
+  inside a group live in a different conversation and do **not** match. For
+  "this person anywhere", use \`authors\`.
+- **\`mention\` semantics**: on QQ, decided by the official event field
+  \`mentions[].is_you\` (@-this-bot = true; @-another-user-or-bot = false; AT
+  events and full message events agree). Only when the official payload
+  unexpectedly lacks the field does the server fall back **lenient** (any @
+  matches — prefer waking over missing). On Telegram it is decided by
+  comparing against the \`getMe\` identity — exact.
 
-⚠️ **sessions 与 authors 的区别**：\`{"sessions":["某人的openid"]}\` 只命中「与该人的
-**私聊会话**」里的消息——他在群里的发言属于另一个会话，**不会**命中；想「他到处发言
-都叫我」请用 \`authors\`。
+### Common filter recipes
 
-⚠️ **mention 判定口径**：QQ 经官方事件体 \`mentions[].is_you\` 权威判定「@是否本bot」
-（@本bot=true；@普通用户或别的bot=false；AT 事件与全量消息事件口径一致）。仅当官方
-载荷意外缺失该字段时回退**从宽**（含任意 @ 即命中，宁可多醒不漏醒）。Telegram 侧
-经 getMe 身份比对，判定精确。
-
-### 常用场景真值表
-
-| 需求 | filter |
+| Goal | filter |
 |---|---|
-| 任何消息都叫我 | \`{}\`（或缺省） |
-| 某人的私聊 | \`{"sessions":["<openid>"]}\` |
-| 特定群里的 @ | \`{"sessions":["<群id>"],"mention":true}\` |
-| 所有群里的 @ | \`{"scope":"group","mention":true}\` |
-| 有人找我（群@我 或 任何私聊） | \`{"mention":true}\` |
-| 某人在任何地方发言 | \`{"authors":["<openid>"]}\` |
-| 特定群的所有消息 | \`{"sessions":["<群id>"]}\` |
-| 群A的@ 或 老板私聊我 | \`[{"scope":"group","mention":true},{"scope":"chat","authors":["<老板openid>"]}]\` |
+| Wake on any message | \`{}\` (or omit) |
+| A person's private chat | \`{"sessions":["<openid>"]}\` |
+| @-mentions in one specific group | \`{"sessions":["<group id>"],"mention":true}\` |
+| @-mentions in any group | \`{"scope":"group","mention":true}\` |
+| Someone is calling me (group @ or any private message) | \`{"mention":true}\` |
+| A person speaking anywhere | \`{"authors":["<openid>"]}\` |
+| All messages in one specific group | \`{"sessions":["<group id>"]}\` |
+| Group-A @ **or** the boss DMs me | \`[{"scope":"group","mention":true},{"scope":"chat","authors":["<boss openid>"]}]\` |
 
-### 响应
+### Response
 
-**命中**（HTTP 200，长轮询返回）：
+**Hit** (HTTP 200, the long poll returns early):
 
 \`\`\`json
 {
   "timeout": false,
-  "events": [{ "id": "<会话id>", "scope": "group" }],
-  "unread": [{ "id": "<会话id>", "scope": "group", "unread": 3, "last_ts": 1731910000000 }]
+  "events": [{ "id": "<conversation id>", "scope": "group" }],
+  "unread": [{ "id": "<conversation id>", "scope": "group", "unread": 3, "last_ts": 1731910000000 }]
 }
 \`\`\`
 
-- \`events\`：本次触发唤醒的会话（防抖窗口内按会话聚合）。
-- \`unread\`：**全量未读快照**（unread>0 的会话，list_new 同源数据）——醒来直接按
-  id 逐个 \`get_new\` 消费即可，无需再调 \`list_new\`。
+- \`events\`: the conversations that triggered this wake-up. Messages in the
+  same conversation within a debounce window are aggregated — one conversation
+  wakes you once.
+- \`unread\`: **full unread snapshot** (conversations with unread > 0; same
+  data source as \`list_new\`). After waking, consume each id with \`get_new\`
+  directly — there is no need to call \`list_new\` first.
 
-**超时**：\`{"timeout": true, "events": [], "unread": []}\`（HTTP 200）。消费端直接
-重挂下一棒即可。
+**Timeout**: \`{"timeout": true, "events": [], "unread": []}\` (HTTP 200).
+Simply re-arm the next hold.
 
-**其他**：401 token 无效；403 MCP 访问被禁用；400 filter/hold 非法（错误消息会指出
-具体字段）；429 该 bot 并发 waiter 超上限（≤4，请复用挂起请求）。
+**Errors**: 401 invalid token; 403 MCP access disabled for this bot; 400
+invalid \`filter\`/\`hold\` (the message names the field); 429 per-bot
+concurrent waiter limit exceeded (≤4) — reuse your pending request instead of
+opening new ones; 501 wait subsystem not assembled.
 
-**保活**：hold 期间服务端每 15 秒写一个换行字节（JSON 前导空白，解析不受影响），
-用于穿透 NAT/代理空闲超时并即时察觉断链。curl 建议 \`--max-time\` 略大于 hold。
+**Keep-alive**: during a hold the server writes a single newline byte every 15
+seconds (valid JSON leading whitespace — parsing is unaffected) so the
+connection survives NAT/proxy idle timeouts and broken links surface
+immediately. With curl, set \`--max-time\` slightly above \`hold\`.
 
-### curl 配方
+### curl
 
-一次性挂起 55 秒（有人找我才醒）：
+Hang for 55 seconds; wake only when someone is calling me:
 
 \`\`\`bash
 curl -sS --max-time 60 -X POST http://127.0.0.1:8787/wait \\
@@ -166,7 +243,8 @@ curl -sS --max-time 60 -X POST http://127.0.0.1:8787/wait \\
   -d '{"filter":{"mention":true},"hold":55}'
 \`\`\`
 
-外部守护脚本（几十行即可接上，与网关零耦合）：
+External daemon loop (a few dozen lines is all it takes; zero coupling with
+the gateway):
 
 \`\`\`bash
 while true; do
@@ -174,24 +252,33 @@ while true; do
     -H "Authorization: Bearer $AGENT_TOKEN" -H "Content-Type: application/json" \\
     -d '{"filter":{"mention":true},"hold":60}')
   if echo "$resp" | grep -q '"timeout": false'; then
-    # 有事发生：把 resp（含未读快照）拼进启动词，拉起一次性 session 干完就退
-    your-agent-runner "有新消息被叫醒，快照：$resp"
+    # Something happened: feed resp (with the unread snapshot) into your agent
+    # runner as the kick-off prompt; one-shot session, done and exit.
+    your-agent-runner "Woken by new messages, snapshot: $resp"
   fi
 done
 \`\`\`
 
-### 宿主集成的两种模式
+### Host integration patterns
 
-1. **外部守护**：上面的 while 循环脚本（systemd service 常驻）。网关不知道脚本存在。
-2. **宿主内接力**（宿主自带调度器/后台任务时）：主调度器把一条阻塞的 /wait 请求挂到
-   后台，自己休眠；请求返回（被唤醒或超时）即醒，拉一个**全新干净 session** 处理
-   快照，再把下一棒 /wait 挂回后台。无需外部脚本，空转零 token。
-3. 两种模式与「10 分钟定时兜底」并存不冲突：双醒时消费幂等（get_new 水位）。
+1. **External daemon**: the \`while\` loop above, run as a systemd service. The
+   gateway does not know the script exists.
+2. **In-host handoff** (your host has its own scheduler / background tasks):
+   park one blocking \`/wait\` request in the background and sleep; when it
+   returns (hit or timeout), process the snapshot in a **fresh clean
+   session**, then park the next \`/wait\` in the background. No external
+   scripts needed; the idle cost is zero tokens.
+3. Both modes coexist fine with a **10-minute scheduled fallback poll**:
+   double wake-ups are harmless — consumption is idempotent via the \`get_new\`
+   watermark (the second consumer sees unread = 0 and exits idle).
 
-### 边界
+## Boundaries
 
-- \`receive_enabled=0\` 的 bot：网关不接入该平台，无事件产生，/wait 只会超时。
-- 事件粒度是「会话有新消息」，不是消息内容本身——内容一律经 MCP 工具消费
-  （内容不过脚本，避免绕过工具面的权限与审计）。
-- 本端点不属于 MCP 工具面，不计入基座 12 + 平台扩展的工具清单。
+- A bot with \`receive_enabled=0\`: the gateway is not connected to that
+  platform, so no events are produced — \`/wait\` only ever times out.
+- Event granularity is "this conversation has new messages", never the message
+  content itself. Content is consumed only through MCP tools (content does not
+  pass through scripts, preserving tool-surface permissions and audit).
+- \`/wait\` is not part of the MCP tool surface and does not count toward the
+  12 + platform-extension tool list.
 `;

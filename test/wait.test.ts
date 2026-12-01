@@ -1,6 +1,6 @@
 // /wait 长轮询事件端点验收：
 // 鉴权（401/403）、参数校验（400）、唤醒链路（filter 真值表全场景）、超时、
-// 客户端中止清理、并发上限、防抖聚合、/docs 文档面、ingest tap 端到端集成。
+// 客户端中止清理、并发上限、防抖聚合、/llms.txt 文档面、ingest tap 端到端集成。
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -385,16 +385,37 @@ test("W-13 防抖聚合：同会话窗口内两条消息只醒一次", async () 
   }
 });
 
-test("W-14 GET /docs：markdown 契约（含 /wait 调用方法）", async () => {
+test("W-14 GET /llms.txt：AI 自举契约（llms.txt 协议）+ 根路径 404 指向", async () => {
   const fx = await setupFixture();
   try {
-    const resp = await fetch(`${fx.baseUrl}/docs`);
+    const resp = await fetch(`${fx.baseUrl}/llms.txt`);
     assert.equal(resp.status, 200);
     assert.match(resp.headers.get("content-type") ?? "", /text\/markdown/);
     const text = await resp.text();
-    for (const needle of ["/wait", "filter", "get_new", "Bearer", "hold"]) {
+    for (const needle of [
+      "/wait",
+      "filter",
+      "get_new",
+      "Bearer",
+      "hold",
+      "register",
+      "mention",
+    ]) {
       assert.ok(text.includes(needle), `docs 缺少 ${needle}`);
     }
+    // AI 友好 404：根路径 / 固定返回指向 llms.txt 的文案
+    const root = await fetch(`${fx.baseUrl}/`);
+    assert.equal(root.status, 404);
+    const notFound: { message: string; error: string; statusCode: number } =
+      JSON.parse(await root.text());
+    assert.equal(notFound.message, "See llms.txt for more information");
+    assert.equal(notFound.error, "Not Found");
+    assert.equal(notFound.statusCode, 404);
+    // 其他未知路径保持 Fastify 缺省 404 文案（不指向 llms.txt）
+    const other = await fetch(`${fx.baseUrl}/no-such-path`);
+    assert.equal(other.status, 404);
+    const otherBody: { message: string } = JSON.parse(await other.text());
+    assert.match(otherBody.message, /Route GET:\/no-such-path not found/);
   } finally {
     await fx.close();
   }

@@ -16,7 +16,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 2. **交付形态必须是 MCP Server**（Streamable HTTP + Bearer），常驻服务；不是 OpenCode 插件，不是 CLI。
 3. 事件接入**固定使用官方 WebSocket Gateway**（QQ，出站长连接，无需公网IP/域名/TLS；Resume 自动补发断线遗漏事件），**不使用 webhook 通道**；Telegram 用 getUpdates 长轮询；微信用 getupdates 长轮询（`get_updates_buf` 游标经 StatePort 持久化，断线续拉）。接入器与 MCP 同进程。
 4. 写操作（send/send_media/recall，request_upload 上传协商同门禁）**默认关闭**：总开关在 kv `settings:runtime`，群白名单在 bots 表 `allow_groups`，经 WebUI 设置页管理、即时落库生效；写工具必须硬拒绝未授权请求。sendAuto 群聊自动把 `<@openid>` 翻译为出站格式 `<qqbot-at-user id="…"/>` 并升级 markdown（msg_type=2）——仅命中 members 名册的 openid（含其唯一前缀缩写，名册内反解）才替换；`<@everyone>` 不自动翻译（需管理员+每日 1 次）。
-5. **工具面 = 基座恒定 12 + 本平台声明扩展**（QQ=+1 `quota`）。基座名单见 `src/tools/defs.ts`；平台扩展工具由连接器插件声明，per-session ToolRouter 按 `bots.platform` 聚合——每个 bot 只含自己平台的扩展（Telegram / 微信 bot=12 无 quota，QQ bot=13）；跨平台调用报归属文案。`POST /register`、`POST /wait`、`GET /docs` 是 HTTP 管理/唤醒/文档面，**不是 MCP 工具**（不进 listTools 断言）。整群删除只在 WebUI（`DELETE /ui/api/groups/:openid`，防消息注入诱导 agent 删数据）；注册是管理面操作，**不要**把删除或注册以任何理由加回工具面。
+5. **工具面 = 基座恒定 12 + 本平台声明扩展**（QQ=+1 `quota`）。基座名单见 `src/tools/defs.ts`；平台扩展工具由连接器插件声明，per-session ToolRouter 按 `bots.platform` 聚合——每个 bot 只含自己平台的扩展（Telegram / 微信 bot=12 无 quota，QQ bot=13）；跨平台调用报归属文案。`POST /register`、`POST /wait`、`GET /llms.txt` 是 HTTP 管理/唤醒/文档面，**不是 MCP 工具**（不进 listTools 断言）；llms.txt 为 AI 自举契约（llms.txt 协议形态、英文），根路径 `GET /` 固定 404 返回 `See llms.txt for more information`（其余未知路径保持 Fastify 缺省 `Route GET:/xxx not found` 文案）。整群删除只在 WebUI（`DELETE /ui/api/groups/:openid`，防消息注入诱导 agent 删数据）；注册是管理面操作，**不要**把删除或注册以任何理由加回工具面。
 6. 用户身份只有 open_id（bot 维度隔离，不可逆），**禁止**尝试获取/存储真实QQ号 / 微信号（微信侧只有 iLink 用户 id）；所有缓存表主键含 `bot_id`。
 
 ## 架构速览

@@ -174,10 +174,20 @@ export function buildServer(deps: ServerDeps) {
     },
   });
 
-  // —— 文档面：AI 自举入口（调用契约全量在案，无密钥内容，不鉴权）——
-  app.get("/docs", async (_req, reply) => {
+  // —— 文档面：AI 自举入口（llms.txt 协议；调用契约全量在案，无密钥内容，不鉴权）——
+  app.get("/llms.txt", async (_req, reply) => {
     reply.type("text/markdown; charset=utf-8");
     return DOCS_MARKDOWN;
+  });
+
+  // —— AI 友好根路径：GET / 不承载资源，固定 404 指向 llms.txt；其余未知路径
+  //  保持 Fastify 缺省 not-found 文案（Route GET:/xxx not found）不变 ——
+  app.get("/", async (_req, reply) => {
+    reply.code(404).send({
+      message: "See llms.txt for more information",
+      error: "Not Found",
+      statusCode: 404,
+    });
   });
 
   // —— 管理面：POST /register（Bearer admin token，与 /ui/api 同源同闸）——
