@@ -149,6 +149,28 @@ export function createWeixinConnector(
       },
     },
     credentialSecrets: ["token"],
+    // AI 自举文档页：能力画像（chat-only/无撤回/无额度/无 opt-in）由宿主按
+    // 声明面自动派生，这里只写声明面表达不了的语义。
+    llms: {
+      title: "WeChat (iLink) platform notes",
+      description:
+        "experimental; 4000-code-point texts; QR-pairing binding; encrypted CDN media",
+      markdown: `## Status
+
+- **Experimental**: the iLink bot protocol is not publicly documented. This
+  connector was built against pinned protocol version 2.4.10 and uses only
+  the compliant official channel (no injection clients, no OneBot bridges).
+
+## Platform specifics
+
+- Text messages are capped at 4000 code points.
+- Bot binding goes through the WebUI QR-pairing flow; credentials are produced
+  by the pairing handshake. If the token expires, rebind via the same flow.
+- Inbound images are decrypted at ingest time (medium size inline, otherwise a
+  thumbnail); outbound media is uploaded straight to the CDN over its
+  AES-encrypted transport — file bytes never enter the model context.
+`,
+    },
     login: { kind: "qr-pair", create: "/login/qr/create", poll: "/login/qr/poll" },
     tools: [],
     webui: [
