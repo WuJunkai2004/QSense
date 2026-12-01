@@ -1,16 +1,43 @@
 // GET /llms.txt 返回的调用契约（text/markdown；llmstxt.org v2.1 规范形态）。
 // 规范结构次序：H1 标题（唯一必需节）→ 摘要引用块 → 可选 `Base URL:` 行 →
 // 细节区（段落/列表/代码块/H3+ 子标题；**H1 与 H2 是保留字**）→ H2 分节 =
-// file list（`- [名称](url): 备注`）——插件平台页注册条目将来落在这里
-// （设计见 todo.md R2.5，本轮尚未开放）。Base URL 按请求 Host 现算：agent 用
-// 什么地址访问就回什么地址，索引里的相对链接靠它解析。
+// file list（`- [名称](url): 备注`）——连接器插件经 SDK 声明面 `llms` 字段
+// 注册平台页条目（方案 B，见 todo.md R2.5），宿主装配时从 ConnectorRegistry
+// 聚合传入。Base URL 按请求 Host 现算：agent 用什么地址访问就回什么地址，
+// 索引里的相对链接靠它解析。
 // 受众是 AI 智能体与写胶水脚本的人类：把 /register（无 UI 注册）与 /wait 的
 // 完整调用方法（鉴权/参数/filter 清单/响应/curl 配方/宿主集成两模式）放在
 // 网关自身，任何宿主拿到地址即可自举，无需外部文档。AI 友好约定：根路径
 // GET / 固定 404 指向本文件（其余未知路径保持 Fastify 缺省文案）——见 http.ts。
 // 内容语言为英文（面向机器消费者；代码注释仍为中文）。
 
-export function buildLlmsDoc(baseUrl: string): string {
+import type { ConnectorPlugin } from "@qsense/connector-sdk";
+
+/** /llms.txt H2 file list 的一条索引条目（由 ConnectorRegistry 聚合产出） */
+export interface LlmsPlatformEntry {
+  id: string;
+  title: string;
+  /** 冒号后备注；空串 = 省略冒号 */
+  description: string;
+}
+
+export function buildLlmsDoc(
+  baseUrl: string,
+  platforms: LlmsPlatformEntry[] = [],
+): string {
+  // H2 分节（file list）只在有插件注册条目时渲染——协议允许零个 H2。
+  // 链接用相对路径（相对 Base URL 解析），网关经反代换址时索引照常可用。
+  const platformSection =
+    platforms.length === 0
+      ? ""
+      : `\n## Platform notes\n\nPlatform-specific contract extensions, contributed by connector plugins. Relative links below resolve against the Base URL above.\n\n${platforms
+          .map(
+            (p) =>
+              `- [${p.title}](llms/platforms/${p.id}.md)${
+                p.description === "" ? "" : `: ${p.description}`
+              }`,
+          )
+          .join("\n")}\n`;
   return `# QSense Gateway
 
 > Multi-platform chatbot gateway: QQ / Telegram / WeChat (iLink) official bot
@@ -293,5 +320,71 @@ done
   pass through scripts, preserving tool-surface permissions and audit).
 - \`/wait\` is not part of the MCP tool surface and does not count toward the
   12 + platform-extension tool list.
-`;
+${platformSection}`;
+}
+
+/**
+ * 平台细节页（GET /llms/platforms/{id}.md）：自动派生段（能力画像 + 扩展工具 +
+ * 凭据形状，全部来自插件声明面——插件免维护）+ 插件 `llms.markdown` 自由正文
+ * （从 H2 起写；H1 由本骨架独占）。插件未声明 llms 时页面仍可用（纯派生）。
+ */
+export function buildPlatformPage(plugin: ConnectorPlugin): string {
+  const caps = plugin.caps;
+  const tools = plugin.tools ?? [];
+  const mediaKinds = (
+    ["image", "voice", "video", "file"] as const
+  ).filter((k) => caps.media[k]);
+  const lines: string[] = [
+    `# ${plugin.id} platform notes`,
+    "",
+    `Connector plugin: **${plugin.title}** (SDK contract \`${plugin.sdkRange}\`).`,
+    "This page covers what the platform connector declares beyond the base contract.",
+    "",
+    "## Capability profile",
+    "",
+    `- Conversation scopes: ${caps.scopes.join(", ")}.`,
+    `- Media sending: ${mediaKinds.length > 0 ? mediaKinds.join(", ") : "none"}.`,
+    `- Message recall: ${
+      caps.recall
+        ? "supported."
+        : "not supported by the platform — the `recall` tool returns an actionable error."
+    }`,
+    `- Passive reply window: ${
+      caps.passiveWindow
+        ? "yes — replies inside the window skip the proactive budget and review."
+        : "no reply-window concept — messages can be sent at any time."
+    }`,
+    `- Proactive-message budget: ${
+      caps.quota
+        ? "yes (see the `quota` tool)."
+        : "no proactive-message budget."
+    }`,
+    `- Proactive opt-in: ${
+      caps.proactiveOptIn
+        ? "proactive private-chat messages require the user's opt-in event."
+        : "no opt-in requirement for proactive private-chat messages."
+    }`,
+    "",
+  ];
+  if (tools.length > 0) {
+    lines.push("## Platform extension tools", "");
+    for (const tool of tools) {
+      lines.push(
+        `- \`${tool.name}\` — declared by this connector; full guidance via MCP \`tools/list\`.`,
+      );
+    }
+    lines.push("");
+  }
+  lines.push(
+    "## Credential shape",
+    "",
+    "```json",
+    JSON.stringify(plugin.credentialSchema),
+    "```",
+    "",
+  );
+  if (plugin.llms !== undefined) {
+    lines.push(plugin.llms.markdown.trimEnd(), "");
+  }
+  return lines.join("\n");
 }

@@ -10,6 +10,8 @@ import { startHost } from "./helpers/host";
 import { ConnectorRegistry } from "@qsense/connector-sdk";
 import { createQqConnector } from "@qsense/connector-qq";
 import { createLogger } from "../src/utils/logger";
+import { configSnapshotOf, createBotHost } from "../src/connectors/host";
+import type { ConnectorSupervisor } from "../src/connectors/runtime";
 import {
   WaitHub,
   matchFacts,
@@ -81,6 +83,28 @@ async function setupFixture(opts: { maxWaitersPerBot?: number } = {}): Promise<F
       ...(opts.maxWaitersPerBot !== undefined
         ? { maxWaitersPerBot: opts.maxWaitersPerBot }
         : {}),
+    },
+    // 文档面（/llms.txt 平台索引节 + /llms/platforms 平台页）需要插件注册表：
+    // 真 QQ 插件（qq.md 页面 + 索引条目断言依赖；未注册平台 → 404 断言依赖）
+    deps: ({ db, repo, registry }) => {
+      const plugins = new ConnectorRegistry();
+      plugins.register(createQqConnector({ log: createLogger("error") }));
+      const connectors: ConnectorSupervisor = {
+        plugins,
+        addBot: () => undefined,
+        removeBot: () => undefined,
+        hostFor: (botId: string) =>
+          createBotHost({
+            log: createLogger("error"),
+            db,
+            platform: "qq",
+            botId,
+            ingest: () => undefined,
+            onStatus: () => undefined,
+          }),
+        configOf: (botId: string) => configSnapshotOf(repo, registry, botId),
+      };
+      return { connectors };
     },
   });
   // 群注册表：listConversations 群侧权威源（服务端按需读库，启动后写时序无关）
@@ -401,6 +425,9 @@ test("W-14 GET /llms.txt：AI 自举契约（llms.txt 协议）+ 根路径 404 �
       "hold",
       "register",
       "mention",
+      // H2 file list 节（插件注册条目，方案 B）
+      "## Platform notes",
+      "[QQ platform notes](llms/platforms/qq.md):",
     ]) {
       assert.ok(text.includes(needle), `docs 缺少 ${needle}`);
     }
@@ -533,4 +560,32 @@ test("W-16 matchFacts：undefined atMe + 0 mention 与 false atMe 的边界", ()
   );
   assert.equal(matchFacts({ ...base, atMe: false, mentionCount: 5 }, [{ mention: true }]), false);
   assert.equal(matchFacts({ ...base, atMe: false, mentionCount: 5 }, [{}]), true);
+});
+
+test("W-17 /llms/platforms：插件平台页（声明面派生 + llms 正文）+ 未知平台缺省 404", async () => {
+  const fx = await setupFixture();
+  try {
+    // qq.md：H1 由宿主包裹 + 自动派生段（能力画像/扩展工具/凭据形状）+ llms 正文
+    const page = await fetch(`${fx.baseUrl}/llms/platforms/qq.md`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-type") ?? "", /text\/markdown/);
+    const text = await page.text();
+    assert.match(text, /^# qq platform notes$/m);
+    assert.ok(text.includes("## Capability profile"), "能力画像段缺失");
+    assert.ok(text.includes("`quota`"), "扩展工具派生缺失");
+    assert.ok(text.includes("## Credential shape"), "凭据形状段缺失");
+    assert.ok(text.includes("## Sending details"), "llms 正文缺失");
+    // 未注册平台 / 缺 .md 后缀 → Fastify 缺省 not-found 文案
+    const ghost = await fetch(`${fx.baseUrl}/llms/platforms/ghost.md`);
+    assert.equal(ghost.status, 404);
+    const ghostBody: { message: string } = JSON.parse(await ghost.text());
+    assert.match(
+      ghostBody.message,
+      /Route GET:\/llms\/platforms\/ghost\.md not found/,
+    );
+    const noExt = await fetch(`${fx.baseUrl}/llms/platforms/qq`);
+    assert.equal(noExt.status, 404);
+  } finally {
+    await fx.close();
+  }
 });

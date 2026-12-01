@@ -88,7 +88,7 @@ bot 的 appid/secret、agent_token、发送开关、群白名单全部存 SQLite
 
 - 会话标识统一用 `id`（= `list_all` 返回的 `conversations[].id`），群聊/私聊侧别由服务端自动探测，读写工具均无 `type` 参数。用户/群 id 在工具输出中是**唯一前缀缩写**（全体已知 id 下唯一的偶数长度前缀），入参传缩写或全量 openid 均可，服务端自动反解；歧义缩写报可操作错误。
 - 智能体不能删除数据、不能注册 bot——破坏性与管理面操作只留给人类（WebUI / `POST /register`）。
-- 完整调用契约（参数、返回形状、curl 配方）由运行中的服务提供：`GET /llms.txt`（llms.txt 协议形态，英文，AI 友好；根路径 `GET /` 的 404 固定指向它）。
+- 完整调用契约（参数、返回形状、curl 配方）由运行中的服务提供：`GET /llms.txt`（llms.txt 协议形态，英文，AI 友好；根路径 `GET /` 的 404 固定指向它）。各平台的细节页由连接器插件注册（`GET /llms/platforms/{id}.md`，声明面自动派生 + 插件正文）。
 
 ## 事件唤醒（POST /wait）
 

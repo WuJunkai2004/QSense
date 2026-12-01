@@ -15,7 +15,7 @@ import type { NetKit } from "./net";
 /** SDK 契约版本：宿主加载插件时用 satisfiesRange(SDK_VERSION, plugin.sdkRange) 校验。
  * 破坏性签名变化必须提升版本，并由三方锁版机制（sdkRange、加载校验、config.toml
  * range）保证宿主与插件兼容。 */
-export const SDK_VERSION = "2.4.0";
+export const SDK_VERSION = "2.5.0";
 
 // ---------------------------------------------------------------------------
 // 基座工具保留名（12）：插件工具不得与之重名（加载即硬失败）。quota 等平台
@@ -501,6 +501,21 @@ export interface SendErrorSemantics {
   describe?(e: Error): string | undefined;
 }
 
+/**
+ * 插件贡献的 AI 自举文档页（可选；llmstxt.org v2.1 file list 条目）：core 代理为
+ * GET /llms/platforms/{id}.md 并在 /llms.txt 的 H2 索引节登记一条。页面 H1 由宿主
+ * 包裹（"{id} platform notes"），正文从 H2 起写；validatePlugin 强制长度与禁行首 H1
+ * （防第三方内容劫持索引解析结构）。内容用英文（面向机器消费者）。
+ */
+export interface PluginLlms {
+  /** 索引条目标题（非空，≤80 字符） */
+  title: string;
+  /** 索引条目冒号后备注（≤160 字符，可省） */
+  description?: string;
+  /** 页面正文 markdown（非空，≤4096 字符；禁行首 "# "） */
+  markdown: string;
+}
+
 export interface ConnectorPlugin {
   /** 平台 id：/^[a-z][a-z0-9-]*$/；保留字 "core" 禁用 */
   id: string;
@@ -523,6 +538,8 @@ export interface ConnectorPlugin {
   tools?: PluginToolDecl[];
   /** 插件声明的 WebUI 路由：core 挂 /ui/api/platforms/{id}/*，admin 鉴权沿用 */
   webui?: PluginWebuiRoute[];
+  /** AI 自举文档页（可选）：core 代理 /llms/platforms/{id}.md + /llms.txt 索引条目 */
+  llms?: PluginLlms;
   hooks?: ConnectorHooks;
   /**
    * 上行解读：原始载荷信封 → 成品消息 + 会话效应。

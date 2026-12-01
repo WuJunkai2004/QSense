@@ -13,7 +13,7 @@ import type { DB } from "../store/db";
 import { Repo } from "../store/repo";
 import { bearerOk, createMcpHandler } from "../tools/mcp";
 import { registerUiRoutes } from "./ui";
-import { buildLlmsDoc } from "./docs";
+import { buildLlmsDoc, buildPlatformPage } from "./docs";
 import { formatZodIssues } from "@qsense/connector-sdk";
 import { z } from "zod";
 import {
@@ -176,11 +176,32 @@ export function buildServer(deps: ServerDeps) {
 
   // —— 文档面：AI 自举入口（llmstxt.org v2.1 规范；调用契约全量在案，无密钥内容，
   // 不鉴权）。Base URL 按请求 Host 现算：agent 用什么地址访问就回什么地址，
-  // 规范定义该行用于解析相对链接。插件平台页注册条目将来落细节区之后的
-  // H2 file list（设计见 todo.md R2.5）。——
+  // 规范定义该行用于解析相对链接。H2 file list 节由插件声明面 `llms` 聚合
+  // （ConnectorRegistry id 字典序，天然确定性）。——
   app.get("/llms.txt", async (req, reply) => {
     reply.type("text/markdown; charset=utf-8");
-    return buildLlmsDoc(`http://${req.headers.host ?? "127.0.0.1:8787"}/`);
+    const platforms = (deps.connectors?.plugins.list() ?? [])
+      .filter((p) => p.llms !== undefined)
+      .map((p) => ({
+        id: p.id,
+        title: p.llms!.title,
+        description: p.llms!.description ?? "",
+      }));
+    return buildLlmsDoc(`http://${req.headers.host ?? "127.0.0.1:8787"}/`, platforms);
+  });
+
+  // —— 插件平台细节页：声明面自动派生（能力画像/扩展工具/凭据形状）+ 插件
+  // `llms.markdown` 正文。:id 含 .md 后缀（协议惯例 .md=markdown 版）；未注册
+  // 平台/缺后缀走缺省 not-found（reply.callNotFound）。不鉴权：页面只含声明面
+  // 与静态文档，凭据形状只有字段名没有值。——
+  app.get("/llms/platforms/:id", async (req, reply) => {
+    const raw = (req.params as { id: string }).id;
+    if (!raw.endsWith(".md")) return reply.callNotFound();
+    const id = raw.slice(0, -3);
+    const plugin = deps.connectors?.plugins.get(id);
+    if (plugin === undefined) return reply.callNotFound();
+    reply.type("text/markdown; charset=utf-8");
+    return buildPlatformPage(plugin);
   });
 
   // —— AI 友好根路径：GET / 不承载资源，固定 404 指向 llms.txt；其余未知路径

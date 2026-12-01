@@ -319,6 +319,44 @@ export function validatePlugin(plugin: ConnectorPlugin): ConnectorPlugin {
   validateWebuiRoutes(webui);
   validateLoginFlow(plugin.login, webui);
 
+  // AI 自举文档页（可选）：长度上限防索引/页面膨胀；禁行首 H1——页面 H1 由宿主
+  // 包裹，第三方正文携带 H1 会破坏 llms.txt 协议的固定解析结构（H1 唯一）。
+  const llms = plugin.llms;
+  if (llms !== undefined) {
+    if (typeof llms !== "object" || llms === null) {
+      throw new GateError(`插件 ${plugin.id}：llms 必须是对象。`);
+    }
+    if (typeof llms.title !== "string" || llms.title.trim() === "") {
+      throw new GateError(`插件 ${plugin.id}：llms.title 必须是非空字符串。`);
+    }
+    if (llms.title.length > 80) {
+      throw new GateError(
+        `插件 ${plugin.id}：llms.title 过长（${llms.title.length} > 80 字符）。`,
+      );
+    }
+    if (
+      llms.description !== undefined &&
+      (typeof llms.description !== "string" || llms.description.length > 160)
+    ) {
+      throw new GateError(
+        `插件 ${plugin.id}：llms.description 必须是 ≤160 字符的字符串。`,
+      );
+    }
+    if (typeof llms.markdown !== "string" || llms.markdown.trim() === "") {
+      throw new GateError(`插件 ${plugin.id}：llms.markdown 必须是非空字符串。`);
+    }
+    if (llms.markdown.length > 4096) {
+      throw new GateError(
+        `插件 ${plugin.id}：llms.markdown 过长（${llms.markdown.length} > 4096 字符）。`,
+      );
+    }
+    if (/^# /m.test(llms.markdown)) {
+      throw new GateError(
+        `插件 ${plugin.id}：llms.markdown 不得含行首 H1（"# "）——页面 H1 由宿主包裹。`,
+      );
+    }
+  }
+
   if (typeof plugin.create !== "function") {
     throw new GateError(`插件 ${plugin.id}：create(host, creds) 必须是函数。`);
   }

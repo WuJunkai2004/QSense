@@ -170,6 +170,47 @@ describe("sdk/gates", () => {
     assert.doesNotThrow(() => validatePlugin(p));
   });
 
+  it("llms：合法声明过闸", () => {
+    const p = makePlugin({
+      llms: {
+        title: "QQ platform notes",
+        description: "budget details",
+        markdown: "## Sending details\n\n- Budget: 60/min.",
+      },
+    });
+    assert.doesNotThrow(() => validatePlugin(p));
+  });
+
+  it("llms：title/description/markdown 形状违规一律拒", () => {
+    const bad = (llms: {
+      title: string;
+      description?: string;
+      markdown: string;
+    }) => makePlugin({ llms });
+    assert.throws(() => validatePlugin(bad({ title: "", markdown: "x" })), GateError);
+    assert.throws(
+      () => validatePlugin(bad({ title: "t".repeat(81), markdown: "x" })),
+      GateError,
+    );
+    assert.throws(
+      () =>
+        validatePlugin(
+          bad({ title: "t", description: "d".repeat(161), markdown: "x" }),
+        ),
+      GateError,
+    );
+    assert.throws(() => validatePlugin(bad({ title: "t", markdown: "" })), GateError);
+    assert.throws(
+      () => validatePlugin(bad({ title: "t", markdown: "x".repeat(4097) })),
+      GateError,
+    );
+    // 行首 H1 禁止：页面 H1 由宿主包裹，第三方 H1 会破坏 llms.txt 固定解析结构
+    assert.throws(
+      () => validatePlugin(bad({ title: "t", markdown: "# Hijacked\n\nbody" })),
+      /H1/,
+    );
+  });
+
   it("保留名冲突硬失败", () => {
     const p = makePlugin({
       tools: [

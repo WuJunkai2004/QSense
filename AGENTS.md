@@ -16,7 +16,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 2. **交付形态必须是 MCP Server**（Streamable HTTP + Bearer），常驻服务；不是 OpenCode 插件，不是 CLI。
 3. 事件接入**固定使用官方 WebSocket Gateway**（QQ，出站长连接，无需公网IP/域名/TLS；Resume 自动补发断线遗漏事件），**不使用 webhook 通道**；Telegram 用 getUpdates 长轮询；微信用 getupdates 长轮询（`get_updates_buf` 游标经 StatePort 持久化，断线续拉）。接入器与 MCP 同进程。
 4. 写操作（send/send_media/recall，request_upload 上传协商同门禁）**默认关闭**：总开关在 kv `settings:runtime`，群白名单在 bots 表 `allow_groups`，经 WebUI 设置页管理、即时落库生效；写工具必须硬拒绝未授权请求。sendAuto 群聊自动把 `<@openid>` 翻译为出站格式 `<qqbot-at-user id="…"/>` 并升级 markdown（msg_type=2）——仅命中 members 名册的 openid（含其唯一前缀缩写，名册内反解）才替换；`<@everyone>` 不自动翻译（需管理员+每日 1 次）。
-5. **工具面 = 基座恒定 12 + 本平台声明扩展**（QQ=+1 `quota`）。基座名单见 `src/tools/defs.ts`；平台扩展工具由连接器插件声明，per-session ToolRouter 按 `bots.platform` 聚合——每个 bot 只含自己平台的扩展（Telegram / 微信 bot=12 无 quota，QQ bot=13）；跨平台调用报归属文案。`POST /register`、`POST /wait`、`GET /llms.txt` 是 HTTP 管理/唤醒/文档面，**不是 MCP 工具**（不进 listTools 断言）；llms.txt 为 AI 自举契约（llms.txt 协议形态、英文），根路径 `GET /` 固定 404 返回 `See llms.txt for more information`（其余未知路径保持 Fastify 缺省 `Route GET:/xxx not found` 文案）。整群删除只在 WebUI（`DELETE /ui/api/groups/:openid`，防消息注入诱导 agent 删数据）；注册是管理面操作，**不要**把删除或注册以任何理由加回工具面。
+5. **工具面 = 基座恒定 12 + 本平台声明扩展**（QQ=+1 `quota`）。基座名单见 `src/tools/defs.ts`；平台扩展工具由连接器插件声明，per-session ToolRouter 按 `bots.platform` 聚合——每个 bot 只含自己平台的扩展（Telegram / 微信 bot=12 无 quota，QQ bot=13）；跨平台调用报归属文案。`POST /register`、`POST /wait`、`GET /llms.txt` 是 HTTP 管理/唤醒/文档面，**不是 MCP 工具**（不进 listTools 断言）；llms.txt 为 AI 自举契约（llms.txt 协议形态、英文），根路径 `GET /` 固定 404 返回 `See llms.txt for more information`（其余未知路径保持 Fastify 缺省 `Route GET:/xxx not found` 文案）。连接器插件经声明面可选 `llms` 字段注册平台细节页（`GET /llms/platforms/{id}.md`：声明面自动派生能力画像/扩展工具/凭据形状 + 插件正文；`/llms.txt` 尾部 H2 file list 索引条目，llmstxt.org v2.1；闸门校验 title≤80/description≤160/markdown≤4096/禁行首 H1）。整群删除只在 WebUI（`DELETE /ui/api/groups/:openid`，防消息注入诱导 agent 删数据）；注册是管理面操作，**不要**把删除或注册以任何理由加回工具面。
 6. 用户身份只有 open_id（bot 维度隔离，不可逆），**禁止**尝试获取/存储真实QQ号 / 微信号（微信侧只有 iLink 用户 id）；所有缓存表主键含 `bot_id`。
 
 ## 架构速览
@@ -69,7 +69,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 
 ## 分仓拓扑 / `packages/`
 
-- `packages/connector-sdk`：三面契约（connector/hooks/tools+webui + normalize）+ 闸门（validatePlugin/sdkRange，normalize 必备）+ ToolRouter + conformance harness（normalize-shape 形状断言，connector 仓 CI 须给 normalizeSample）。**宿主自有**，随宿主 bundle 打包，不出包不 external。`NormalizedMessage`/`InboundEffect` 类型族权威在此（`src/message.ts`）。包版本 2.4.0 = `SDK_VERSION`。
+- `packages/connector-sdk`：三面契约（connector/hooks/tools+webui+llms + normalize）+ 闸门（validatePlugin/sdkRange，normalize 必备）+ ToolRouter + conformance harness（normalize-shape 形状断言，connector 仓 CI 须给 normalizeSample）。**宿主自有**，随宿主 bundle 打包，不出包不 external。`NormalizedMessage`/`InboundEffect` 类型族权威在此（`src/message.ts`）。包版本 2.5.0 = `SDK_VERSION`。
 - `packages/connector-testkit`：**纯测试依赖**（devDependency/workspace 链接），只承载 SDK 级测试支持（`createTestHost` 内存宿主 + 契约断言再导出），不承载 DB/Repo/Sender/fastify 宿主台架，也不含平台线格式 fixture。生产源码零 import；连接器 dist 零该包内容。宿主集成台架在 `test/helpers/`（`db.ts` 临时库/迁移/Repo + `fixtures.ts` 消息种子），两处不混用。
 - `packages/connector-qq`（sdkRange ^2.x；**2026-11-25 起为 submodule**：gitlink → 本仓库 `connector/qq` 分支（根=包目录），`.gitmodules` url=QSense.git；clone 需 `git submodule update --init --recursive`）：
   - root deps 以 `file:packages/connector-qq` 声明（npm workspaces 符号链接进 node_modules）；esbuild external，独立 dist 由 build.mjs 第二构建产出（`exports.default → dist/index.js`，**`npm start` 前必须先 `npm run build`**）。
@@ -144,7 +144,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
   窄化后传入；鸭子类型（跨包 ConnectorError）用 `in` 运行时窄化取 status，不写 `as`。
 - 语言级例外（不写违禁字面，不算标注）：catch 变量、`assert.rejects` 回调参数、
   `JSON.parse`/动态 `import()` 返回 any——立即 schema 化或 typeof 现场窄化。
-- `SDK_VERSION` = **2.4.0**（T6 破坏性签名变化）；三包 sdkRange `^2.0.0` 兼容。
+- `SDK_VERSION` = **2.5.0**（2.5.0 = additive：可选 `llms` 声明面字段——插件 AI 自举平台页注册，非破坏）；三包 sdkRange `^2.0.0` 兼容。
 
 ## 测试与验收
 
