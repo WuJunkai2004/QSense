@@ -132,6 +132,34 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
       },
     },
     credentialSecrets: ["secret"],
+    // AI 自举文档页：能力画像/扩展工具/凭据形状由宿主按声明面自动派生，
+    // 这里只写声明面表达不了的语义（H1 由宿主包裹，正文从 H2 起写）。
+    llms: {
+      title: "QQ platform notes",
+      description:
+        "proactive budget details, manual review, markdown permission, media limits, recall rules",
+      markdown: `## Sending details
+
+- Proactive budget (per bot, chosen via \`auth_level\` at registration):
+  \`certified\` = 60 messages/min, \`uncertified\` = 30/min; additionally
+  20/min per relationship and 1000/day per relationship.
+- Proactive sends may enter **manual review** (official codes 304023/304024);
+  the outcome is filled back asynchronously through the message-audit event —
+  do not resend the same content.
+- Markdown (msg_type=2) requires template permission; without it sends
+  automatically degrade to plain text (official code 304036).
+- A send carries at most one media object; upload handles (\`file_info\`) stay
+  valid for 24h and are deduplicated by content.
+- Recall requires the bot to be a group admin of that group; otherwise only
+  its own messages can be recalled.
+- The platform-only \`quota\` tool reports the current budget state.
+
+## Identity semantics
+
+- Users are only ever identified by per-bot openids (no real QQ numbers).
+- \`mention\` is decided by the official \`mentions[].is_you\` event field.
+`,
+    },
     login: { kind: "qr-pair", create: "/login/qr/create", poll: "/login/qr/poll" },
     tools: [
       pluginTool({
