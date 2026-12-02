@@ -11,7 +11,8 @@
 // （发送总开关且目标群在该 bot 白名单），否则硬拒绝，一个包都不发。
 
 import { createHash } from "node:crypto";
-import { QS_AT_USER, QS_AT_DETECT_RE } from "@qsense/connector-sdk";
+import { z } from "zod";
+import { QS_AT_USER, QS_AT_DETECT_RE, AttachmentSchema, parseJsonWith } from "@qsense/connector-sdk";
 import type {
   ConnectorNet,
   MediaWire,
@@ -19,6 +20,9 @@ import type {
   ProactiveVerdict,
   ProactiveWire,
   RecallWire,
+  RecordNode,
+  RecordWire,
+  RecordWireNode,
   ReplyWire,
   SendErrorSemantics,
   UploadMediaWire,
@@ -92,6 +96,14 @@ function labelOf(mediaType: MediaKind): string {
   return mediaType === "voice" ? "语音" : "图片";
 }
 
+/** quote 节点展开的首图源：attachments_json 里第一个 image 附件的 url（签名链或
+ *  data: 内联均可作为 image 源）；无图附件返回 undefined */
+function recordFirstImageSource(attachmentsJson: string | null): string | undefined {
+  if (attachmentsJson === null) return undefined;
+  const atts = parseJsonWith(z.array(AttachmentSchema), attachmentsJson) ?? [];
+  return atts.find((a) => a.kind === "image" && a.url !== "")?.url;
+}
+
 /** 解析 send_media 的 media 参数：http(s):// URL 或 data:image/...;base64,… 内联 */
 export function parseMediaSource(media: string): MediaSource {
   const trimmed = media.trim();
@@ -149,6 +161,7 @@ export class Sender {
     proactive(wire: ProactiveWire): Promise<{ providerMsgId: string }>;
     recall(wire: RecallWire): Promise<void>;
     uploadMedia(wire: UploadMediaWire): Promise<{ handle: string }>;
+    sendRecord(wire: RecordWire): Promise<{ providerMsgId: string }>;
   } {
     const net = this.deps.transportFor?.(botId);
     if (net === undefined) {
@@ -190,6 +203,12 @@ export class Sender {
       proactive: net.proactive!,
       recall: net.recall!,
       uploadMedia: net.uploadMedia!,
+      // caps.sendRecord=true 前置已在 sendRecord 编排检查；此处兜底防 TypeError
+      sendRecord:
+        net.sendRecord ??
+        (async (): Promise<{ providerMsgId: string }> => {
+          throw new Error(t("record_unsupported"));
+        }),
     };
   }
 
@@ -906,6 +925,176 @@ export class Sender {
         extractBizCode(err) ?? undefined,
       );
       throw new Error(describeSendError(err, this.deps.sendErrorFor?.(botId)));
+    }
+  }
+
+  /**
+   * 发送聊天记录（合并转发）消息（send_record 扩展工具的 core 编排）：
+   * 侧别探测（sessions 注册表）→ 门禁（同 send）→ 节点归一（quote 展开为缓存
+   * 快照 / 作者 id 缩写反解 / 名册昵称兜底 / image 源经 uploadMedia 原语转句柄）→
+   * 幂等账本 → 平台 sendRecord 原语（caps.sendRecord=true 必备）→ 拍平补记
+   * （messages 行 content=[聊天记录·N条] + message_records 子行，get_records 可展开）。
+   */
+  async sendRecord(
+    botId: string,
+    targetId: string,
+    nodes: RecordNode[],
+  ): Promise<{ providerMsgId: string }> {
+    const kind = this.deps.repo.detectSessionKind(botId, targetId);
+    if (kind === null) {
+      throw new Error(t("record_unknown_session", { id: targetId }));
+    }
+    this.gate(botId, kind, targetId);
+    if (this.deps.capsFor?.(botId)?.sendRecord !== true) {
+      throw new Error(t("record_unsupported"));
+    }
+    const wireNodes: RecordWireNode[] = [];
+    for (const n of nodes) {
+      let pending: {
+        authorId: string;
+        authorName: string;
+        text: string;
+        imageSource?: string;
+      };
+      if (n.kind === "quote") {
+        pending = this.#expandQuoteNode(botId, kind, targetId, n.msgId);
+      } else {
+        const authorId = this.#resolveRecordAuthor(botId, n.authorId);
+        const authorName =
+          n.authorName !== ""
+            ? n.authorName
+            : (this.deps.repo.userNameOf(botId, authorId) ??
+              (authorId === botId ? (this.deps.bots?.get(botId)?.name ?? authorId) : authorId));
+        pending = { authorId, authorName, text: n.text, imageSource: n.image };
+      }
+      let imageHandle: string | undefined;
+      if (pending.imageSource !== undefined) {
+        imageHandle = (
+          await this.transport(botId).uploadMedia({
+            botId,
+            target: targetId,
+            scope: kind,
+            kind: "image",
+            source: this.#recordImageSource(pending.imageSource),
+            fileName: undefined,
+          })
+        ).handle;
+      }
+      wireNodes.push({
+        authorId: pending.authorId,
+        authorName: pending.authorName,
+        text: pending.text,
+        ...(imageHandle !== undefined ? { imageHandle } : {}),
+      });
+    }
+    const reservation = this.deps.repo.insertSend({
+      bot_id: botId,
+      target_openid: targetId,
+      kind: "proactive",
+      reply_msg_id: null,
+      msg_seq: null,
+      payload_hash: sha256(`record\0${targetId}\0${JSON.stringify(nodes)}`),
+      status: "reserved",
+    });
+    try {
+      const receipt = await this.transport(botId).sendRecord({
+        botId,
+        target: targetId,
+        scope: kind,
+        nodes: wireNodes,
+      });
+      this.deps.repo.updateSendStatus(reservation, "sent");
+      this.#recordOutgoingRecord(botId, kind, targetId, receipt.providerMsgId, wireNodes);
+      this.log.info("record sent", { kind, target: targetId, provider: receipt.providerMsgId });
+      return { providerMsgId: receipt.providerMsgId };
+    } catch (e) {
+      const err = e instanceof Error ? e : new Error(String(e));
+      this.deps.repo.updateSendStatus(
+        reservation,
+        "failed",
+        undefined,
+        extractBizCode(err) ?? undefined,
+      );
+      throw new Error(describeSendError(err, this.deps.sendErrorFor?.(botId)));
+    }
+  }
+
+  /** 记录作者 id 反解：精确命中（bot 自身 botId 直通——账号 id 即 botId）→ 已知 id
+   *  集合内唯一前缀展开；歧义/陌生拒绝——聊天记录卡片作者必须真实可指。 */
+  #resolveRecordAuthor(botId: string, cand: string): string {
+    const abbr = this.deps.repo.abbrIndexOf(botId);
+    if (abbr.hasExact(cand) || cand === botId) return cand;
+    const hits = abbr.byPrefix(cand);
+    if (hits.length === 1) return hits[0]!;
+    throw new Error(t("record_author_unresolved", { author: cand }));
+  }
+
+  /** quote 节点展开：被引消息的缓存快照（作者/正文/首图）。附件首图（image kind）
+   *  作为 image 源（签名链即时有效；data: 内联同样可传）。查不到 → 可操作错误。
+   *  产物是待上传中间形态（imageSource 未转句柄；quote 概念不出 core）。 */
+  #expandQuoteNode(
+    botId: string,
+    kind: "group" | "chat",
+    targetId: string,
+    msgId: string,
+  ): { authorId: string; authorName: string; text: string; imageSource?: string } {
+    const row = this.deps.repo.getMessageByMsgId(botId, kind, targetId, msgId);
+    if (row === null) {
+      throw new Error(t("record_quote_missing", { msgId }));
+    }
+    const authorId = row.author_openid ?? "";
+    const image = recordFirstImageSource(row.attachments_json);
+    return {
+      authorId,
+      authorName: row.author_name ?? authorId,
+      text: row.text ?? "",
+      ...(image !== undefined ? { imageSource: image } : {}),
+    };
+  }
+
+  /** 记录节点图片源：asset:<id>（服务端资产）→ file；其余 URL / data: 内联直传 */
+  #recordImageSource(image: string): MediaSource {
+    if (image.startsWith("asset:")) {
+      const id = image.slice("asset:".length).trim();
+      const p = this.deps.assets?.pathOf(id) ?? null;
+      if (p === null) throw new Error(t("asset_not_found", { id }));
+      return { kind: "file", path: p };
+    }
+    return parseMediaSource(image);
+  }
+
+  /** 聊天记录自发补记：content=[聊天记录·N条]（对齐入站渲染行格式）+ 节点拍平
+   *  （图文节点正文尾部加 [图片] 占位）。落库失败不影响发送结果。 */
+  #recordOutgoingRecord(
+    botId: string,
+    kind: "group" | "chat",
+    targetId: string,
+    providerMsgId: string,
+    nodes: RecordWireNode[],
+  ): void {
+    try {
+      const authorName =
+        this.deps.bots?.list().find((b) => b.botId === botId)?.name ?? null;
+      const records = nodes.map((n, i) => ({
+        ord: i,
+        authorOpenid: n.authorId,
+        authorName: n.authorName,
+        text: n.imageHandle !== undefined ? `${n.text} [图片]`.trim() : n.text,
+      }));
+      this.deps.repo.saveOutgoing({
+        botId,
+        scope: kind,
+        scopeId: targetId,
+        msgId: providerMsgId,
+        content: `[聊天记录·${nodes.length}条]`,
+        ts: Date.now(),
+        authorName,
+        records,
+      });
+    } catch (e) {
+      this.log.warn("outgoing record persist failed", {
+        reason: e instanceof Error ? e.message : String(e),
+      });
     }
   }
 }

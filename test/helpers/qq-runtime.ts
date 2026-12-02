@@ -77,6 +77,9 @@ export function makeFakeRuntime(opts: FakeRuntimeOpts): FakeRuntime {
         botId,
         ingest: () => undefined,
         onStatus: () => undefined,
+        sendRecord: async () => {
+          throw new Error("测试台架不提供 sendRecord 编排。");
+        },
       }),
   };
   return {

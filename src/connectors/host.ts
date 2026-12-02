@@ -6,6 +6,7 @@ import type {
   ConnectorStatus,
   PluginContext,
   RawInbound,
+  RecordNode,
   StatePort,
 } from "@qsense/connector-sdk";
 import { createNetKit } from "@qsense/connector-sdk";
@@ -57,6 +58,11 @@ export interface BotHostOpts {
   /** core ingest 管线（createIngestPipeline 产物） */
   ingest: (raw: RawInbound) => void;
   onStatus: (s: ConnectorStatus) => void;
+  /** 聊天记录发送编排（core sender；宿主 late-bound 装配，botId 由 host 闭包绑定） */
+  sendRecord: (
+    target: string,
+    nodes: RecordNode[],
+  ) => Promise<{ providerMsgId: string }>;
 }
 
 /** 每 bot HostApi（core Logger 结构兼容 ConnectorLogger，可直接传入）。
@@ -71,6 +77,7 @@ export function createBotHost(opts: BotHostOpts): PluginContext {
     }),
     ingest: (raw) => opts.ingest(raw),
     reportStatus: (s) => opts.onStatus(s),
+    sendRecord: (target, nodes) => opts.sendRecord(target, nodes),
     net: createNetKit(),
   };
   return host;

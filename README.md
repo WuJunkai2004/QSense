@@ -84,7 +84,7 @@ bot 的 appid/secret、agent_token、发送开关、群白名单全部存 SQLite
 | 会话                   | `list_all` / `list_new` / `get_info`                                                   |
 | 读取                   | `get_new`（拉取即已读）/ `browse` / `search`（中文全文检索）/ `get_records` / `get_media` |
 | 写（默认关，双重门禁） | `send` / `send_media` / `request_upload` / `recall`                                      |
-| 平台扩展               | `quota`（QQ 专属；每个 bot 只能看到自己平台的扩展工具）                                  |
+| 平台扩展               | `quota`（QQ）/ `send_record`（OneBot：聊天记录卡片，节点从零生造或引用快照）——每个 bot 只能看到自己平台的扩展工具                                  |
 
 - 会话标识统一用 `id`（= `list_all` 返回的 `conversations[].id`），群聊/私聊侧别由服务端自动探测，读写工具均无 `type` 参数。用户/群 id 在工具输出中是**唯一前缀缩写**（全体已知 id 下唯一的偶数长度前缀），入参传缩写或全量 openid 均可，服务端自动反解；歧义缩写报可操作错误。
 - 智能体不能删除数据、不能注册 bot——破坏性与管理面操作只留给人类（WebUI / `POST /register`）。

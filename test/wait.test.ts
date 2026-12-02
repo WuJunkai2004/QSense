@@ -101,6 +101,9 @@ async function setupFixture(opts: { maxWaitersPerBot?: number } = {}): Promise<F
             botId,
             ingest: () => undefined,
             onStatus: () => undefined,
+            sendRecord: async () => {
+              throw new Error("测试台架不提供 sendRecord 编排。");
+            },
           }),
         configOf: (botId: string) => configSnapshotOf(repo, registry, botId),
       };

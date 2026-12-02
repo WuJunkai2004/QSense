@@ -57,5 +57,5 @@ source = "file:packages/connector-onebot"
 # 第三方插件示例（core 零改动进场）：
 # [connectors.foo]
 # package = "@vendor/connector-foo"
-# range = "^2.6.0"
+# range = "^2.7.0"
 # source = "npmjs"

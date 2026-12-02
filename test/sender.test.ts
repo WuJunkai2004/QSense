@@ -19,9 +19,11 @@ import {
   ToolRouter,
   callPluginTool,
   type ConnectorNet,
+  type PlatformCaps,
   type ProactiveVerdict,
   type ProactiveWire,
   type RecallWire,
+  type RecordWire,
   type ReplyWire,
   type ToolPayload,
   type UploadMediaWire,
@@ -134,6 +136,9 @@ function makeQqHooks(
     botId: BOT,
     ingest: () => undefined,
     onStatus: () => undefined,
+    sendRecord: async () => {
+      throw new Error("测试台架不提供 sendRecord 编排。");
+    },
   });
   const config = configSnapshotOf(fx.repo, fx.registry, BOT);
   return {
@@ -845,6 +850,178 @@ test("M4-14b sendAuto AT 翻译：<@openid> 命中成员名册 → 翻译平台�
     } finally {
       fx5.close();
     }
+  } finally {
+    fx.close();
+  }
+});
+
+test("M4-14c sendRecord 编排：作者反解/quote 展开/图片上传/账本/拍平补记", async () => {
+  const fx = setupDb();
+  try {
+    seedInbound(fx.repo, "M_REC", 30_000); // 作者 U1（小明）入名册 + sessions 登记群侧别
+    // 带图片附件的消息（quote 快照源：作者 U2/正文/首图 URL）
+    fx.repo.saveMessage({
+      botId: BOT,
+      scope: "group",
+      scopeId: GROUP,
+      msgId: "M_PIC",
+      authorOpenid: "U2",
+      authorName: "阿花",
+      ts: Date.now() - 20_000,
+      text: "看这张图",
+      content: "![附件1] 看这张图",
+      quote: null,
+      records: [],
+      mentions: [],
+      attachments: [
+        { kind: "image", url: "https://x/pic.jpg", content_type: "image/jpeg" },
+      ],
+      rawJson: "{}",
+    });
+
+    const records: RecordWire[] = [];
+    const uploads: UploadMediaWire[] = [];
+    const mock: ConnectorNet = {
+      proactive: async () => ({ providerMsgId: "PROV" }),
+      uploadMedia: async (wire) => {
+        uploads.push(wire);
+        return { handle: `H_${uploads.length}` };
+      },
+      sendRecord: async (wire) => {
+        records.push(wire);
+        return { providerMsgId: "REC_1" };
+      },
+    };
+    const sender = new Sender({
+      log: createLogger("error"),
+      repo: fx.repo,
+      bots: fx.registry,
+      transportFor: () => mock,
+      capsFor: () => ({
+        scopes: ["group", "chat"],
+        media: { image: true, voice: false, video: false, file: false },
+        recall: false,
+        passiveWindow: false,
+        quota: false,
+        proactiveOptIn: false,
+        sendRecord: true,
+      }),
+      sendErrorFor: () => qqSendError,
+    });
+
+    const r = await sender.sendRecord(BOT, GROUP, [
+      { kind: "custom", authorId: "U1", authorName: "", text: "第一条" }, // 缩写/精确直通 + 昵称兜底
+      { kind: "quote", msgId: "M_PIC" }, // 展开：作者/正文/首图上传
+      { kind: "custom", authorId: BOT, authorName: "", text: "bot 说" }, // bot 自身直通 + 备注名兜底
+    ]);
+    assert.equal(r.providerMsgId, "REC_1");
+
+    // 原语收到归一节点（wire 层全 custom、图片已转句柄）
+    assert.equal(records.length, 1);
+    assert.equal(records[0]!.scope, "group");
+    assert.deepEqual(records[0]!.nodes, [
+      { authorId: "U1", authorName: "小明", text: "第一条" },
+      { authorId: "U2", authorName: "阿花", text: "看这张图", imageHandle: "H_1" },
+      { authorId: BOT, authorName: "t", text: "bot 说" },
+    ]);
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0]!.kind, "image");
+
+    // 账本 sent
+    const sent = fx.db
+      .prepare("SELECT status FROM sends WHERE target_openid = ? AND kind = 'proactive'")
+      .get(GROUP) as { status: string };
+    assert.equal(sent.status, "sent");
+
+    // 补记：messages 行 + records 拍平 3 行
+    const row = fx.repo.getMessageByMsgId(BOT, "group", GROUP, "REC_1");
+    assert.ok(row !== null);
+    assert.equal(row.records_count, 3);
+    assert.equal(row.content, "[聊天记录·3条]");
+    const recs = fx.db
+      .prepare(
+        "SELECT ord, author_openid, author_name, text FROM message_records WHERE msg_id = 'REC_1' ORDER BY ord",
+      )
+      .all() as Array<{ ord: number; author_openid: string; author_name: string; text: string }>;
+    assert.deepEqual(
+      recs.map((x) => [x.ord, x.author_openid, x.author_name, x.text]),
+      [
+        [0, "U1", "小明", "第一条"],
+        [1, "U2", "阿花", "看这张图 [图片]"],
+        [2, BOT, "t", "bot 说"],
+      ],
+    );
+  } finally {
+    fx.close();
+  }
+});
+
+test("M4-14d sendRecord 拒绝路径：未知会话/caps 未声明/白名单外/作者歧义", async () => {
+  const fx = setupDb();
+  try {
+    seedInbound(fx.repo, "M_RD", 30_000);
+    const mock: ConnectorNet = {
+      proactive: async () => ({ providerMsgId: "P" }),
+      sendRecord: async () => ({ providerMsgId: "X" }),
+    };
+    const mkSender = (caps: PlatformCaps | undefined): Sender =>
+      new Sender({
+        log: createLogger("error"),
+        repo: fx.repo,
+        bots: fx.registry,
+        transportFor: () => mock,
+        capsFor: () => caps,
+        sendErrorFor: () => qqSendError,
+      });
+    const capsRecord: PlatformCaps = {
+      scopes: ["group"],
+      media: { image: true, voice: false, video: false, file: false },
+      recall: false,
+      passiveWindow: false,
+      quota: false,
+      proactiveOptIn: false,
+      sendRecord: true,
+    };
+
+    // 未知会话（无 sessions 登记且无缓存证据）
+    await assert.rejects(
+      mkSender(capsRecord).sendRecord(BOT, "NOPE_GROUP", [
+        { kind: "custom", authorId: "U1", authorName: "a", text: "x" },
+      ]),
+      /无法确定群聊\/私聊侧别/,
+    );
+    // caps.sendRecord 未声明 → 硬拒（原语不触达）
+    await assert.rejects(
+      mkSender(undefined).sendRecord(BOT, GROUP, [
+        { kind: "custom", authorId: "U1", authorName: "a", text: "x" },
+      ]),
+      /不支持发送聊天记录/,
+    );
+    // 白名单外（另一个群有 sessions 证据才能到门禁——先 seed 该群消息再移除白名单）
+    saveTestMessage(fx.repo, {
+      botId: BOT,
+      scope: "group",
+      scopeId: "OTHERG",
+      msgId: "M_OTHER",
+      authorOpenid: "U1",
+      authorName: "小明",
+      ts: Date.now(),
+      text: "x",
+      content: "x",
+    });
+    await assert.rejects(
+      mkSender(capsRecord).sendRecord(BOT, "OTHERG", [
+        { kind: "custom", authorId: "U1", authorName: "a", text: "x" },
+      ]),
+      /白名单/,
+    );
+    // 作者歧义（未知 id 无唯一前缀命中）→ 拒绝且原语未触达
+    await assert.rejects(
+      mkSender(capsRecord).sendRecord(BOT, GROUP, [
+        { kind: "custom", authorId: "GHOST", authorName: "a", text: "x" },
+      ]),
+      /无法反解为唯一成员/,
+    );
   } finally {
     fx.close();
   }

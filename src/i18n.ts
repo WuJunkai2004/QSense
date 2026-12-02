@@ -45,6 +45,18 @@ const zh = {
     "发送功能未开启，已硬拒绝。写操作需要发送总开关开启（WebUI 设置页管理），且目标会话满足发送条件（群=在该 bot 白名单内；私聊=对方未拒绝消息接收）。当前开关 {enabled}，该 bot 白名单群数 {allow}。",
   send_not_allowlisted:
     "目标群 {group} 不在该 bot 的发送白名单中，已硬拒绝。如确需对该群发送，请在 WebUI 设置页将该群加入白名单（即时生效，无需重启）。",
+  record_unsupported:
+    "当前平台不支持发送聊天记录（合并转发）消息（caps.sendRecord 未声明）。",
+  record_unknown_session:
+    "会话 {id} 不在缓存中（无收发记录），无法确定群聊/私聊侧别。请先通过 list_all/list_new 确认会话 id。",
+  record_author_unresolved:
+    "记录节点作者 id「{author}」无法反解为唯一成员：缩写需在已知 id 内唯一命中（歧义或陌生 id 均拒绝）。请用 get_info 的群友名册或消息 mentions 返回的 id。",
+  record_author_missing:
+    "自定义记录节点缺少 author 或 text 字段（quote_msg_id 与 author/text 二选一）。",
+  record_node_invalid:
+    "记录节点格式无效：{reason}",
+  record_quote_missing:
+    "引用节点失败：消息 {msgId} 不在本会话缓存中（无法生成快照）。请用会话内已有消息的 id。",
   send_c2c_optout:
     "对方已关闭机器人的消息接收（官方 C2C_MSG_REJECT 事件），单聊发送已硬拒绝：{user}。",
   send_c2c_not_optin:
@@ -117,6 +129,17 @@ const en: Translation = {
     "Sending is disabled, rejected. Writes require the master send switch enabled (managed in the WebUI settings) and the target conversation meeting send conditions (group = in the bot's allowlist; direct message = recipient has not rejected messages). Current switch {enabled}, allowlisted groups {allow}.",
   send_not_allowlisted:
     "Target group {group} is not in this bot's send allowlist, rejected. To enable, add the group to the allowlist in the WebUI settings page (effective immediately, no restart).",
+  record_unsupported:
+    "This platform does not support sending chat-record (merged-forward) messages (caps.sendRecord not declared).",
+  record_unknown_session:
+    "Session {id} is not in cache (no message history); cannot determine group/direct side. Check the session id via list_all/list_new first.",
+  record_author_unresolved:
+    "Record node author id \"{author}\" cannot be resolved to a unique member: abbreviations must hit exactly one known id (ambiguous or unknown ids are rejected). Use the member roster from get_info or ids returned in message mentions.",
+  record_author_missing:
+    "Custom record node is missing author or text (either quote_msg_id or author/text).",
+  record_node_invalid: "Invalid record node: {reason}",
+  record_quote_missing:
+    "Quote node failed: message {msgId} is not in this session's cache (cannot snapshot). Use the id of an existing message in the session.",
   send_c2c_optout:
     "The recipient has disabled bot messages (official C2C_MSG_REJECT event); direct-message send rejected: {user}.",
   send_c2c_not_optin:

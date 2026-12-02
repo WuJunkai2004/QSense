@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 import { configSnapshotOf, createBotHost } from "../src/connectors/host";
 import type { ConnectorSupervisor } from "../src/connectors/runtime";
 import { startHost, type HostCtx } from "./helpers/host";
+import { connectMcpClient } from "./helpers/host";
 import { createLogger } from "../src/utils/logger";
 
 const SELF = "2536456661";
@@ -75,6 +76,9 @@ function onebotRegistry() {
           botId,
           ingest: () => undefined,
           onStatus: () => undefined,
+          sendRecord: async () => {
+            throw new Error("测试台架不提供 sendRecord 编排。");
+          },
         }),
       configOf: (botId: string) => configSnapshotOf(repo, registry, botId),
     };
@@ -167,8 +171,58 @@ test("O-2 register 全链路：真 verifyCredential 连假服务端核对通过 
   }
 });
 
-test("O-2b register 号不符：verifyCredential 拒绝 → 400 可操作文案", async () => {
-  const fake = await startVerifyFake("111111111");
+test("O-3 工具面聚合：onebot bot = 基座 12 + send_record（平台扩展工具挂载 + 参数校验冒烟）", async () => {
+  const fake = await startVerifyFake(SELF);
+  const fx = await startHost({
+    prefix: "qsense-onebot-tools-",
+    adminToken: ADMIN,
+    verify: onebotVerify(),
+    deps: onebotRegistry(),
+  });
+  let client: Awaited<ReturnType<typeof connectMcpClient>> | null = null;
+  try {
+    const resp = await fetch(`${fx.baseUrl}/register`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ADMIN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        platform: "onebot",
+        credentials: { appid: SELF, ws_url: fake.url },
+        name: "Yanan-OB",
+      }),
+    });
+    const body = (await resp.json()) as { agent_token: string };
+    client = await connectMcpClient(fx.baseUrl, body.agent_token);
+    const { tools } = await client.listTools();
+    const names = tools.map((x) => x.name).sort();
+    assert.deepEqual(names, [
+      "browse",
+      "get_info",
+      "get_media",
+      "get_new",
+      "get_records",
+      "list_all",
+      "list_new",
+      "recall",
+      "request_upload",
+      "search",
+      "send",
+      "send_media",
+      "send_record",
+    ]);
+    // 参数校验冒烟：空节点 → zod refine 可操作错误（isError）
+    const bad = await client.callTool({
+      name: "send_record",
+      arguments: { id: "123", nodes: [{}] },
+    });
+    assert.equal(bad.isError, true);
+  } finally {
+    if (client !== null) await client.close();
+    await fx.close();
+    await fake.close();
+  }
+});
+
+test("O-2b register 号不符：verifyCredential 拒绝 → 400 可操作文案", async () => {  const fake = await startVerifyFake("111111111");
   try {
     const fx = await startHost({
       prefix: "qsense-onebot-reg2-",

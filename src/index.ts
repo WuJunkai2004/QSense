@@ -136,6 +136,7 @@ async function main(): Promise<void> {
     bots: registry,
     plugins,
     ingest,
+    sendRecord: (botId, target, nodes) => sender.sendRecord(botId, target, nodes),
     onStatus: (s) => {
       statuses.set(s.botId, s);
       log.info("gateway status", {

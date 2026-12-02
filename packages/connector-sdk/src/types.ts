@@ -15,7 +15,7 @@ import type { NetKit } from "./net";
 /** SDK 契约版本：宿主加载插件时用 satisfiesRange(SDK_VERSION, plugin.sdkRange) 校验。
  * 破坏性签名变化必须提升版本，并由三方锁版机制（sdkRange、加载校验、config.toml
  * range）保证宿主与插件兼容。 */
-export const SDK_VERSION = "2.6.0";
+export const SDK_VERSION = "2.7.0";
 
 // ---------------------------------------------------------------------------
 // 基座工具保留名（12）：插件工具不得与之重名（加载即硬失败）。quota 等平台
@@ -127,6 +127,9 @@ export interface PlatformCaps {
    * =平台无 opt 概念——「能对话即能发」，core 跳过 opt-in 校验。
    */
   proactiveOptIn: boolean;
+  /** 平台支持发送聊天记录（合并转发）消息（OneBot：send_group/private_forward_msg）；
+   * true → ConnectorNet.sendRecord 必备，平台可声明 send_record 扩展工具 */
+  sendRecord?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -211,6 +214,30 @@ export interface RecallWire {
   providerMsgId: string;
 }
 
+/** 聊天记录节点（sendRecord 编排层入参）：custom=从零生造；quote=引用会话内已有消息
+ * （core 展开为该消息的缓存快照节点，含作者/正文/首图）。custom.image 是媒体来源
+ * 三形态（asset:<id> / http(s):// / data:，同 send_media 语义），core 统一经
+ * uploadMedia 原语转句柄。authorId 支持唯一前缀缩写 + bot 自身 appid 直通；
+ * authorName 空串 = core 查名册昵称（bot 自身用备注名）兜底。 */
+export type RecordNode =
+  | { kind: "custom"; authorId: string; authorName: string; text: string; image?: string }
+  | { kind: "quote"; msgId: string };
+
+/** 聊天记录原语层节点：quote 已由 core 展开、image 已转句柄——插件只组装线格式 */
+export interface RecordWireNode {
+  authorId: string;
+  authorName: string;
+  text: string;
+  imageHandle?: string;
+}
+
+export interface RecordWire {
+  botId: string;
+  target: string;
+  scope: SessionScope;
+  nodes: RecordWireNode[];
+}
+
 export interface UploadMediaWire {
   botId: string;
   /** 上传目标会话（官方素材句柄按会话绑定，如 QQ file_info） */
@@ -253,6 +280,10 @@ export interface HostApi {
   ingest<P extends RawEnvelope>(e: RawInbound<P>): void;
   /** 连接生命周期状态上报（宿主聚合展示：/healthz、WebUI bootstrap、设置页） */
   reportStatus(s: ConnectorStatus): void;
+  /** 发送聊天记录（合并转发）消息：门禁/幂等账本/自发补记在 core 编排，线格式由
+   * 平台 sendRecord 原语组装（caps.sendRecord=false 平台调用报可操作错误）。
+   * 节点作者 id 支持唯一前缀缩写（core 名册反解）；authorName 空串 = core 查名册昵称兜底。 */
+  sendRecord(target: string, nodes: RecordNode[]): Promise<{ providerMsgId: string }>;
 }
 
 /** 连接生命周期状态（宿主无关的平台中立形状） */
@@ -474,6 +505,8 @@ export interface ConnectorNet {
   recall?(req: RecallWire): Promise<void>;
   /** caps.media 任一为 true 时必备 */
   uploadMedia?(req: UploadMediaWire): Promise<{ handle: string }>;
+  /** caps.sendRecord=true 时必备：聊天记录（合并转发）线格式组装 */
+  sendRecord?(req: RecordWire): Promise<SendReceipt>;
 }
 
 export interface ConnectorInstance {

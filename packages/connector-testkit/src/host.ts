@@ -50,6 +50,9 @@ export function createTestHost(opts: TestHostOptions = {}): TestHostHandle {
       opts.onIngest?.(e);
     },
     reportStatus: (s) => statuses.push(s),
+    sendRecord: async () => {
+      throw new Error("测试宿主不提供 sendRecord 编排（按需在 host 上覆写）。");
+    },
     net: opts.net ?? createNetKit(),
   };
   return { host, ingested, statuses, state };

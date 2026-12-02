@@ -9,6 +9,7 @@ import type {
   HostApi,
   ProactiveVerdict,
   RawInbound,
+  RecordNode,
 } from "@qsense/connector-sdk";
 import type { BotRecord, BotRegistry } from "../bots";
 import type { Logger } from "../utils/logger";
@@ -41,6 +42,13 @@ export interface ConnectorRuntimeDeps {
   ingest: (raw: RawInbound) => void;
   /** 状态快照外送（index.ts 聚合 / 测试捕获） */
   onStatus?: (s: GatewayStatus) => void;
+  /** 聊天记录发送编排（core sender；late-bound：装配顺序 connectors → sender，
+   * 调用发生在两者就绪后） */
+  sendRecord: (
+    botId: string,
+    target: string,
+    nodes: RecordNode[],
+  ) => Promise<{ providerMsgId: string }>;
 }
 
 /**
@@ -136,6 +144,8 @@ export class ConnectorRuntime {
       botId,
       ingest: (raw) => this.deps.ingest(raw),
       onStatus: (s) => this.pushStatus(botId, s),
+      sendRecord: (target, nodes) =>
+        this.deps.sendRecord(botId, target, nodes),
     });
   }
 
@@ -204,6 +214,8 @@ export class ConnectorRuntime {
       botId: bot.botId,
       ingest: (raw) => this.deps.ingest(raw),
       onStatus: (s) => this.pushStatus(bot.botId, s),
+      sendRecord: (target, nodes) =>
+        this.deps.sendRecord(bot.botId, target, nodes),
     });
     const instance = plugin.create(host, {
       botId: bot.botId,

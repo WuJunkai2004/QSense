@@ -110,6 +110,9 @@ async function setup(
     plugins,
     ingest,
     onStatus: (s) => statuses.push(s),
+    sendRecord: async () => {
+      throw new Error("测试台架不提供 sendRecord 编排。");
+    },
   });
   void runtime.start();
   return {
@@ -321,6 +324,9 @@ test("M1-7 进程重启（新连接实例 + 同一 kv）→ 直接 RESUME 恢复
       plugins: plugins2,
       ingest: createIngestPipeline({ repo: new Repo(ctx.db), log, plugins: plugins2 }),
       onStatus: (s) => statuses2.push(s),
+      sendRecord: async () => {
+        throw new Error("测试台架不提供 sendRecord 编排。");
+      },
     });
     void runtime2.start();
     try {

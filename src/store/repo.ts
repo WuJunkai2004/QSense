@@ -620,6 +620,7 @@ export class Repo {
   /**
    * 本机外发消息补记（官方不回推 bot 自发消息，发送成功后调用）。
    * 与接收共用 messages 表；不写成员名册/users（作者是自己）。msg_id 重复=幂等重放，静默忽略。
+   * records（聊天记录消息）：拍平子行（ord/depth 由调用方给；发送记录恒 depth=0 平铺）。
    */
   saveOutgoing(p: {
     botId: string;
@@ -629,6 +630,12 @@ export class Repo {
     content: string;
     ts: number;
     authorName: string | null;
+    records?: Array<{
+      ord: number;
+      authorOpenid: string | null;
+      authorName: string | null;
+      text: string;
+    }>;
   }): boolean {
     this.markAbbrDirty(p.botId); // 外发目标会话可能首次入场
     const info = this.insertMsgStmt.run({
@@ -643,7 +650,7 @@ export class Repo {
       text: p.content,
       content: p.content,
       quote_json: null,
-      records_count: 0,
+      records_count: p.records?.length ?? 0,
       mentions_json: null,
       attachments_json: null,
       ark_json: null,
@@ -651,6 +658,22 @@ export class Repo {
       direction: 1,
       msg_idx: null,
     });
+    for (const rec of p.records ?? []) {
+      this.insertRecordStmt.run({
+        bot_id: p.botId,
+        scope: p.scope,
+        scope_id: p.scopeId,
+        msg_id: p.msgId,
+        ord: rec.ord,
+        depth: 0,
+        author_openid: rec.authorOpenid,
+        author_name: rec.authorName,
+        ts: p.ts,
+        text: rec.text,
+        quote_json: null,
+        attachments_json: null,
+      });
+    }
     return info.changes > 0;
   }
 

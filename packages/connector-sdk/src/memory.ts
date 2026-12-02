@@ -83,6 +83,9 @@ export function createMemoryHost(opts?: {
     reportStatus(s: ConnectorStatus): void {
       statuses.push(s);
     },
+    async sendRecord() {
+      throw new Error("内存宿主不提供 sendRecord 编排（按需在 host 上覆写）。");
+    },
     net: opts?.net ?? createNetKit(),
   };
   return { host, ingested, statuses, state };
