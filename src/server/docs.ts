@@ -42,7 +42,7 @@ export function buildLlmsDoc(
           .join("\n")}\n`;
   return `# QSense Gateway
 
-> Multi-platform chatbot gateway: official QQ / Telegram / WeChat (iLink) bot accounts in one process, exposed to AI agents as an MCP (Model Context Protocol) server over Streamable HTTP — plus a long-poll event wake-up endpoint (\`POST /wait\`) and a machine registration channel (\`POST /register\`). Official platform APIs only; no injection clients and no unofficial protocol bridges.
+> Multi-platform chatbot gateway: official QQ / Telegram / WeChat (iLink) bot accounts in one process, exposed to AI agents as an MCP (Model Context Protocol) server over Streamable HTTP — plus a long-poll event wake-up endpoint (\`POST /wait\`) and a machine registration channel (\`POST /register\`). The official-platform connectors (QQ / Telegram / WeChat) use official APIs only; the OneBot v11 platform is a generic standard-protocol client that connects to a user-operated OneBot server — the gateway itself never bundles, launches, or injects any protocol client.
 
 Base URL: ${baseUrl}
 
@@ -220,6 +220,7 @@ Content-Type: application/json
 
 - QQ: \`{"appid": "…", "secret": "…"}\` — from q.qq.com → developer settings.
 - Telegram: \`{"appid": "<numeric bot id>", "token": "<BotFather token, e.g. 123456:AA-xxx>"}\`.
+- OneBot v11: \`{"appid": "<bot QQ number>", "ws_url": "<forward WebSocket address, e.g. ws://127.0.0.1:3001>", "ws_token": "<optional access_token>"}\` — connect to a user-operated OneBot server (any compliant OneBot v11 implementation). Verification connects to the server and checks \`get_login_info\` matches the registered number; a mismatch is rejected.
 - WeChat / iLink (experimental): \`{"appid": "<ilink bot id in safe form: @ and . replaced by dashes>", "token": "<bot_token issued by QR pairing>", "base_url": "<optional, the account's actual API entry>", "owner_id": "<optional, pairing user id>"}\`. WeChat binding should go through the WebUI QR-pairing flow: credentials are produced by the pairing handshake and registered through the host directly.
 
 The server first verifies the credentials through the **official platform check** (connector \`verifyCredential\` — credentials that fail the official check are never persisted), then persists the bot and immediately brings its gateway connection up.

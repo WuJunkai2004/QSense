@@ -4,7 +4,7 @@ QQ / Telegram **官方**机器人 + 微信（iLink）→ MCP 网关。
 
 机器人经官方接口收到的群聊、私聊消息被缓存在本地 SQLite，再以 MCP 工具的形式提供给本地 AI 客户端（如 OpenCode），让智能体具备"读群、记忆、发言"的环境感知能力。附带一个 QQ 桌面风格的 WebUI，供人类管理机器人、控制发送、浏览消息。
 
-**合规是生存底线**：数据只来自官方 API，事件走官方 WebSocket Gateway（出站长连接，无需公网 IP / 域名 / TLS），不使用任何注入式协议端。微信经腾讯 iLink bot API（扫码配对 + 长轮询，自研实现，不使用任何注入客户端与第三方包本体——见[连接器说明与风险声明](packages/connector-weixin/README.md)）。
+**合规是生存底线**：数据只来自官方 API，事件走官方 WebSocket Gateway（出站长连接，无需公网 IP / 域名 / TLS），不使用任何注入式协议端。微信经腾讯 iLink bot API（扫码配对 + 长轮询，自研实现，不使用任何注入客户端与第三方包本体——见[连接器说明与风险声明](packages/connector-weixin/README.md)）。另有 OneBot v11 平台：通用标准协议的**纯客户端**，连接用户自运营的 OneBot 服务端（SnowLuma / NapCat 等均可），QSense 不内置、不分发、不启动任何协议端。
 
 ```
 QQ / Telegram / 微信 官方服务器
@@ -12,7 +12,7 @@ QQ / Telegram / 微信 官方服务器
    ▼
 ┌───────────────────────────────────────────────┐
 │ QSense 常驻服务（默认 127.0.0.1:8787）          │
-│  ├─ 连接器插件（connector-qq / -telegram / -weixin）│
+│  ├─ 连接器插件（connector-qq / -telegram / -weixin / -onebot）│
 │  ├─ 消息规范化 + SQLite 全量缓存（中文全文检索）  │
 │  ├─ 发送器（被动窗口 / 额度记账 / 幂等账本）      │
 │  ├─ MCP   /mcp（Streamable HTTP + Bearer）      │
@@ -106,6 +106,14 @@ admin token 登录。功能：多机器人管理（运行时添加/移除、多�
 
 状态（2026-11-24）：协议面开发完成、单测覆盖；配对握手段已对微信官方服务端实测通过（取二维码 / 状态长轮询）；**收发段待真机验收**（详见包内 README 的「待真机验证」清单）。协议非公开文档化，本实现参照腾讯开源的 `@tencent-weixin/openclaw-weixin` 2.4.10 解包自研，存在协议漂移与平台条款风险，详见[风险声明](packages/connector-weixin/README.md#风险声明)。
 
+## OneBot v11（通用标准接口）
+
+`packages/connector-onebot`：**通用 OneBot v11 标准接口的正向 WebSocket 客户端**，平台无关——SnowLuma / NapCat / LLOneBot / Lagrange 等任何合规 OneBot v11 实现均可接入。QSense 只作标准客户端连接**用户自运营**的 OneBot 服务端（动作与事件走同一条正向 WS，echo 关联），不内置、不分发、不启动任何协议端。群聊+私聊、媒体四类、撤回（delete_msg）；无被动窗口/额度语义。安全边界：连接后先核对服务端登录号与注册机器人号一致，不符即断开；断线自动指数退避重连。
+
+启用：`config.toml` 声明 `[connectors.onebot]`（见模板）→ 重启 → WebUI「添加机器人」选「OneBot v11」，填机器人 QQ 号、正向 WS 地址与 access_token（对方未设置则留空）。服务端会先连 WS 核对登录号再完成注册。
+
+状态（2026-12-02）：本地假件全链路测试 + conformance harness 通过；**待真机验收**（SnowLuma，收发主链路 / 心跳 / 媒体混排 / 引用与合并转发形态）。注意本平台 id 即真实 QQ 号/群号（协议本质，与官方 QQ 连接器的 openid 隔离口径不同）。
+
 ## 安全与合规
 
 - 身份全程 openid（bot 维度隔离、不可逆），不获取、不存储真实 QQ 号；微信侧只有 iLink 用户 id，同样不获取、不存储真实微信号
@@ -119,12 +127,12 @@ admin token 登录。功能：多机器人管理（运行时添加/移除、多�
 ## 开发
 
 ```bash
-npm run build   # tsc --noEmit + esbuild 四构建（宿主 + 三个 connector dist）
+npm run build   # tsc --noEmit + esbuild 五构建（宿主 + 四个 connector dist）
 npm test        # 291 用例全量（主仓 + 连接器包 test/ 聚合，零真实网络依赖），改完必跑
 npm start       # 起服务（读 config.toml，自动连官方网关）
 ```
 
-连接器包是 submodule（`packages/connector-qq|telegram|weixin` → `connector/qq|tg|wx` 分支），`ui/` 同理；clone 后先 `git submodule update --init --recursive` 再 `npm install`。连接器测试统一用 FakeNetKit 注入假端点（`packages/connector-sdk/src/net-fake.ts`），插件自身测试在各包 `test/`（可 `npm test --workspace packages/connector-xx` 独立跑），宿主集成测试留在 `test/`；共享测试工具是 `@qsense/connector-testkit` 与 `test/helpers/`。包内测试直接测源码，宿主测试仍解析到 dist——改连接器源码后必须先 `npm run build`。包改动在子模块内提交并推对应分支，主仓只 `git add packages/connector-*` 推进指针。
+连接器包是 submodule（`packages/connector-qq|telegram|weixin|onebot` → `connector/qq|tg|wx|onebot` 分支），`ui/` 同理；clone 后先 `git submodule update --init --recursive` 再 `npm install`。连接器测试统一用假端点注入（HTTP 面 `packages/connector-sdk/src/net-fake.ts` 的 FakeNetKit；WS 面 = 包内测试自起本地 ws server），插件自身测试在各包 `test/`（可 `npm test --workspace packages/connector-xx` 独立跑），宿主集成测试留在 `test/`；共享测试工具是 `@qsense/connector-testkit` 与 `test/helpers/`。包内测试直接测源码，宿主测试仍解析到 dist——改连接器源码后必须先 `npm run build`。包改动在子模块内提交并推对应分支，主仓只 `git add packages/connector-*` 推进指针。
 
 目录速览：
 
@@ -136,6 +144,7 @@ npm start       # 起服务（读 config.toml，自动连官方网关）
 | `packages/connector-qq/`       | QQ 连接器插件（submodule → connector/qq；WS 网关 / 线格式 / 额度 / 扫码配对） |
 | `packages/connector-telegram/` | Telegram 连接器插件（submodule → connector/tg；长轮询） |
 | `packages/connector-weixin/`   | 微信连接器插件（submodule → connector/wx；iLink 长轮询 / 扫码配对 / CDN 加密媒体；实验性） |
+| `packages/connector-onebot/`   | OneBot v11 连接器插件（submodule → connector/onebot；通用标准接口正向 WS 客户端，平台无关） |
 | `ui/`                          | WebUI 前端（submodule，webui 分支）                  |
 | `test/`                        | 宿主集成测试（连接器包内测试见各包 `test/`）        |
 | `scripts/`                     | 运维 / 迁移演练 / 单工具调试脚本                     |

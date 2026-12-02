@@ -45,6 +45,15 @@ source = "file:packages/connector-telegram"
 package = "@qsense/connector-weixin"
 source = "file:packages/connector-weixin"
 
+# OneBot v11（通用标准接口；QSense 仅作标准客户端连接用户自运营的 OneBot 服务端
+# ——正向 WS，动作与事件同连接。任何合规 OneBot v11 实现（SnowLuma / NapCat /
+# LLOneBot / Lagrange 等）均可接入；QSense 不内置/不分发/不启动任何协议端。
+# 凭据：appid（机器人 QQ 号）+ ws_url + ws_token（可选），经 WebUI/POST /register
+# 注册，不写进本文件。
+[connectors.onebot]
+package = "@qsense/connector-onebot"
+source = "file:packages/connector-onebot"
+
 # 第三方插件示例（core 零改动进场）：
 # [connectors.foo]
 # package = "@vendor/connector-foo"

@@ -432,7 +432,7 @@ test("W-14 GET /llms.txt：AI 自举快速索引（llms.txt 协议）+ 根路径
     // 排版纪律：引用块摘要与导读段整段一行（AI grep 整行匹配，禁手动折行）
     assert.match(
       text,
-      /^> Multi-platform chatbot gateway[^\n]+no unofficial protocol bridges\.$/m,
+      /^> Multi-platform chatbot gateway[^\n]+never bundles, launches, or injects any protocol client\.$/m,
     );
     assert.match(text, /^Quick index only[^\n]+admin web UI, admin token\)\.$/m);
     // AI 友好 404：根路径 / 固定返回指向 llms.txt 的文案

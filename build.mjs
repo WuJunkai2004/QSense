@@ -24,6 +24,7 @@ await esbuild.build({
     "ws",
     "@qsense/connector-qq",
     "@qsense/connector-telegram",
+    "@qsense/connector-onebot",
   ],
 });
 
@@ -64,4 +65,17 @@ await esbuild.build({
   target: "node20",
   bundle: true,
   sourcemap: true,
+});
+
+// connector-onebot 独立构建：ws external（复用宿主安装的同源副本；CJS 链打进 ESM bundle
+// 会产生 "Dynamic require of node:*" 运行时错误）。通用 OneBot v11 正向 WS 客户端。
+await esbuild.build({
+  entryPoints: ["packages/connector-onebot/src/index.ts"],
+  outfile: "packages/connector-onebot/dist/index.js",
+  format: "esm",
+  platform: "node",
+  target: "node20",
+  bundle: true,
+  sourcemap: true,
+  external: ["ws"],
 });

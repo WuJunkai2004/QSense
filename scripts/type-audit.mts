@@ -24,6 +24,8 @@ const ROOTS = [
   "packages/connector-telegram/test",
   "packages/connector-weixin/src",
   "packages/connector-weixin/test",
+  "packages/connector-onebot/src",
+  "packages/connector-onebot/test",
 ] as const;
 
 interface Hit {
