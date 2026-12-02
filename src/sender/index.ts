@@ -96,6 +96,16 @@ function labelOf(mediaType: MediaKind): string {
   return mediaType === "voice" ? "语音" : "图片";
 }
 
+/** 聊天记录的 AT 禁用（用户裁决 2026-12-02）：卡片内 AT 语义复杂（OneBot 实现间
+ *  渲染差异大）且 <@id> 在 onebot 平台就是真实 QQ 号——渲染/显示都属暴露。
+ *  custom 节点含 AT 语法 → 硬拒；quote 快照行（不可信输入，不能拒）→ 剥成 [AT] 占位。 */
+const RECORD_AT_TEST_RE = /<@[^>]*>/;
+const RECORD_AT_STRIP_RE = /<@[^>]*>/g;
+
+function stripRecordAt(text: string): string {
+  return text.replace(RECORD_AT_STRIP_RE, "[AT]");
+}
+
 /** quote 节点展开的首图源：attachments_json 里第一个 image 附件的 url（签名链或
  *  data: 内联均可作为 image 源）；无图附件返回 undefined */
 function recordFirstImageSource(attachmentsJson: string | null): string | undefined {
@@ -961,6 +971,9 @@ export class Sender {
       if (n.kind === "quote") {
         pending = this.#expandQuoteNode(botId, kind, target, n.msgId);
       } else {
+        if (RECORD_AT_TEST_RE.test(n.text)) {
+          throw new Error(t("record_at_unsupported"));
+        }
         const authorId = this.#resolveRecordAuthor(botId, n.authorId);
         const authorName =
           n.authorName !== ""
@@ -1051,7 +1064,7 @@ export class Sender {
     return {
       authorId,
       authorName: row.author_name ?? authorId,
-      text: restoreNeutralAt(row.text ?? ""),
+      text: stripRecordAt(restoreNeutralAt(row.text ?? "")),
       ...(image !== undefined ? { imageSource: image } : {}),
     };
   }

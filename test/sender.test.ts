@@ -934,7 +934,7 @@ test("M4-14c sendRecord 编排：作者反解/quote 展开/图片上传/账本/�
       { authorId: "U1", authorName: "小明", text: "第一条" },
       { authorId: "U2", authorName: "阿花", text: "看这张图", imageHandle: "H_1" },
       { authorId: BOT, authorName: "t", text: "bot 说" },
-      { authorId: "", authorName: "t", text: "再次 AT 验证：<@U1> 收到请回复。" },
+      { authorId: "", authorName: "t", text: "再次 AT 验证：[AT] 收到请回复。" },
     ]);
     assert.equal(uploads.length, 1);
     assert.equal(uploads[0]!.kind, "image");
@@ -961,7 +961,7 @@ test("M4-14c sendRecord 编排：作者反解/quote 展开/图片上传/账本/�
         [0, "U1", "小明", "第一条"],
         [1, "U2", "阿花", "看这张图 [图片]"],
         [2, BOT, "t", "bot 说"],
-        [3, "", "t", "再次 AT 验证：<@U1> 收到请回复。"],
+        [3, "", "t", "再次 AT 验证：[AT] 收到请回复。"],
       ],
     );
   } finally {
@@ -1034,6 +1034,13 @@ test("M4-14d sendRecord 拒绝路径：未知会话/caps 未声明/白名单外/
         { kind: "custom", authorId: "GHOST", authorName: "a", text: "x" },
       ]),
       /无法反解为唯一已知 id/,
+    );
+    // custom 节点含 AT 语法 → 硬拒（聊天记录禁 AT，用户裁决 2026-12-02）
+    await assert.rejects(
+      mkSender(capsRecord).sendRecord(BOT, GROUP, [
+        { kind: "custom", authorId: "U1", authorName: "a", text: "叫 <@U1> 来" },
+      ]),
+      /聊天记录节点不支持 AT/,
     );
   } finally {
     fx.close();

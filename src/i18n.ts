@@ -57,6 +57,8 @@ const zh = {
     "记录节点格式无效：{reason}",
   record_quote_missing:
     "引用节点失败：消息 {msgId} 不在本会话缓存中（无法生成快照）。请用会话内已有消息的 id。",
+  record_at_unsupported:
+    "聊天记录节点不支持 AT（@提及）：卡片内 AT 的渲染语义在各 OneBot 实现间差异大，且会暴露真实号码，已禁用。请去掉 text 中的 <@…> 写法（引用已有消息的 AT 会自动脱敏为 [AT]）。",
   send_c2c_optout:
     "对方已关闭机器人的消息接收（官方 C2C_MSG_REJECT 事件），单聊发送已硬拒绝：{user}。",
   send_c2c_not_optin:
@@ -140,6 +142,8 @@ const en: Translation = {
   record_node_invalid: "Invalid record node: {reason}",
   record_quote_missing:
     "Quote node failed: message {msgId} is not in this session's cache (cannot snapshot). Use the id of an existing message in the session.",
+  record_at_unsupported:
+    "Chat-record nodes do not support AT mentions: rendering semantics vary across OneBot implementations and would expose real IDs. Remove <@…> from text (AT in quoted messages is auto-masked as [AT]).",
   send_c2c_optout:
     "The recipient has disabled bot messages (official C2C_MSG_REJECT event); direct-message send rejected: {user}.",
   send_c2c_not_optin:
