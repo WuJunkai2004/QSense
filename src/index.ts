@@ -23,6 +23,7 @@ export type {
 export {
   ObEventSchema,
   ObSegmentSchema,
+  ObActionReqSchema,
   ObActionRespSchema,
   ObLoginInfoSchema,
   ObMessageIdResultSchema,

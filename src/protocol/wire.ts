@@ -62,6 +62,14 @@ export const ObEventSchema = z.looseObject({
 });
 export type ObEvent = z.infer<typeof ObEventSchema>;
 
+/** 动作请求帧（测试假件 / ws 层分类共用的结构守门） */
+export const ObActionReqSchema = z.looseObject({
+  action: z.string(),
+  params: z.looseObject({}).optional(),
+  echo: z.union([z.string(), z.number()]).optional(),
+});
+export type ObActionReq = z.infer<typeof ObActionReqSchema>;
+
 /** 动作应答信封（echo 关联）：retcode 0=成功、1=async 受理、其他=失败 */
 export const ObActionRespSchema = z.looseObject({
   status: z.string(),
@@ -73,6 +81,9 @@ export const ObActionRespSchema = z.looseObject({
   wording: z.string().optional(),
 });
 export type ObActionResp = z.infer<typeof ObActionRespSchema>;
+
+/** 应答 data 的提取类型（looseObject 透传面经 z.infer 提取，不手抄 unknown 字面） */
+export type ObRespData = z.infer<typeof ObActionRespSchema>["data"];
 
 /** get_login_info 产物（verifyCredential / 连接核对） */
 export const ObLoginInfoSchema = z.looseObject({

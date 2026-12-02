@@ -9,6 +9,7 @@
 // 纯超时守卫定时器一律 unref（不独自撑住事件循环——AGENTS.md 踩坑 19）。
 
 import { WebSocket } from "ws";
+import type { RawData } from "ws";
 import type { ConnectorLogger } from "@qsense/connector-sdk";
 import { type ZodType } from "zod";
 import {
@@ -19,6 +20,7 @@ import {
   type ObEvent,
   type ObId,
   type ObParams,
+  type ObRespData,
 } from "../protocol/wire";
 import { tt } from "../texts";
 
@@ -91,24 +93,24 @@ export const OB_CALL_TIMEOUT_MS = 30_000;
 
 interface PendingCall {
   action: string;
-  resolve(data: unknown): void;
+  resolve(data: ObRespData): void;
   reject(e: Error): void;
   timer: NodeJS.Timeout;
 }
 
-function rawText(data: unknown): string {
+function rawText(data: RawData): string {
   if (typeof data === "string") return data;
   if (Buffer.isBuffer(data)) return data.toString("utf8");
   if (data instanceof ArrayBuffer) return Buffer.from(data).toString("utf8");
-  if (Array.isArray(data)) return Buffer.concat(data.map((b) => Buffer.from(b as ArrayBufferLike))).toString("utf8");
-  return "";
+  return Buffer.concat(data.map((b) => Buffer.from(b))).toString("utf8");
 }
 
-/** 应答体形状守门：有 echo+retcode 视为动作应答，有 post_type 视为事件（结构层） */
+/** 应答体形状守门：有 echo+retcode 视为动作应答，有 post_type 视为事件（结构层）。
+ * JSON.parse 的 any 返回即 zod safeParse 的输入面（语言级例外——立即 schema 化）。 */
 function classify(text: string): { resp?: ObActionResp; event?: ObEvent } {
-  let obj: object;
+  let obj: ReturnType<typeof JSON.parse>;
   try {
-    obj = JSON.parse(text) as object;
+    obj = JSON.parse(text);
   } catch {
     return {};
   }

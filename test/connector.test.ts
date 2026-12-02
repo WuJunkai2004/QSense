@@ -11,8 +11,10 @@ import type { ConnectorInstance, ConnectorPlugin, ConnectorStatus, PluginContext
 import { createTestHost, type TestHostHandle } from "@qsense/connector-testkit";
 import { WebSocketServer, WebSocket } from "ws";
 import type { AddressInfo } from "node:net";
+import { z } from "zod";
+import { parseJsonWith } from "@qsense/connector-sdk";
 import { createOnebotConnector } from "../src/index";
-import type { ObOutSegment } from "../src/protocol/wire";
+import { ObActionReqSchema, ObSegmentSchema, type ObActionReq, type ObEvent } from "../src/protocol/wire";
 
 const SELF = "2536456661";
 const BOT = "bot-onebot";
@@ -34,15 +36,11 @@ async function waitFor(cond: () => boolean, label = "condition", timeoutMs = 400
 // 动作按 echo 回应答、事件广播。覆盖 fake 的收发审计面供断言。
 // ---------------------------------------------------------------------------
 
-interface FakeAction {
-  action: string;
-  params: Record<string, unknown>;
-  echo: unknown;
-}
+interface FakeAction extends ObActionReq {}
 
 interface FakeBotHandle {
   url: string;
-  push(ev: object): void;
+  push(ev: ObEvent): void;
   actions(): FakeAction[];
   connectionCount(): number;
   close(): Promise<void>;
@@ -65,9 +63,10 @@ function startFakeBot(opts: { selfId: string; token?: string }): Promise<FakeBot
     wss.on("connection", (ws) => {
       conns.push(ws);
       ws.on("message", (data) => {
-        const msg = JSON.parse(String(data)) as { action: string; params: Record<string, unknown>; echo: unknown };
+        const msg = parseJsonWith(ObActionReqSchema, String(data));
+        if (msg === null) return;
         received.push(msg);
-        let resultData: unknown = null;
+        let resultData: { user_id?: number; nickname?: string; message_id?: number } | null = null;
         if (msg.action === "get_login_info") {
           resultData = { user_id: Number(opts.selfId), nickname: "fake-bot" };
         } else if (msg.action === "send_group_msg" || msg.action === "send_private_msg") {
@@ -111,7 +110,7 @@ function makeInstance(fx: TestHostHandle, url: string, token = ""): ConnectorIns
 }
 
 /** 真实形态群消息事件（harness 样本 + ingest 用例共用） */
-function groupTextEvent(text: string): object {
+function groupTextEvent(text: string): ObEvent {
   return {
     time: 1700000000,
     self_id: Number(SELF),
@@ -319,8 +318,8 @@ test("proactive：send_group_msg 段形状（AT 标签 → at 段 + 文本）", 
     assert.equal(receipt.providerMsgId, "9001");
     const call = fake.actions().find((a) => a.action === "send_group_msg");
     assert.ok(call !== undefined);
-    assert.equal(call.params["group_id"], 987654);
-    const segs = call.params["message"] as ObOutSegment[];
+    assert.equal(call.params?.["group_id"], 987654);
+    const segs = z.array(ObSegmentSchema).parse(call.params?.["message"]);
     assert.deepEqual(segs, [
       { type: "text", data: { text: "叫 " } },
       { type: "at", data: { qq: "42" } },
@@ -344,7 +343,7 @@ test("私聊 → send_private_msg（user_id）", async () => {
     });
     const call = fake.actions().find((a) => a.action === "send_private_msg");
     assert.ok(call !== undefined);
-    assert.equal(call.params["user_id"], 42);
+    assert.equal(call.params?.["user_id"], 42);
   } finally {
     await h.stop();
     await fake.close();
@@ -370,7 +369,7 @@ test("uploadMedia → 媒体段（base64://）→ 句柄单次使用", async () 
       media: { kind: "image", handle },
     });
     const call = fake.actions().find((a) => a.action === "send_group_msg");
-    const segs = call!.params["message"] as ObOutSegment[];
+    const segs = z.array(ObSegmentSchema).parse(call!.params?.["message"]);
     assert.deepEqual(segs, [
       { type: "text", data: { text: "图" } },
       { type: "image", data: { file: `base64://${Buffer.from("png-bytes").toString("base64")}` } },
