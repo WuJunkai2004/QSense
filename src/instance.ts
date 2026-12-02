@@ -22,6 +22,7 @@ import type {
   PluginContext,
   ProactiveWire,
   RecallWire,
+  RecordWire,
   ReplyWire,
   UploadMediaWire,
 } from "@qsense/connector-sdk";
@@ -143,6 +144,45 @@ export function createOnebotInstance(deps: OnebotInstanceDeps): ConnectorInstanc
         await conn.call("delete_msg", { message_id: obIdParam(wire.providerMsgId) }, ObUnitResultSchema);
       } catch (e) {
         throw new Error(tt("ob_recall_failed", { reason: describeObFailure(e instanceof Error ? e : new Error(String(e))) }));
+      }
+    },
+    // 聊天记录（合并转发）：core 已把节点归一为 custom（quote 已展开、图片已转
+    // 物化句柄）——这里只组装 NapCat 风格 forward 节点（user_id/nickname/content
+    // 段数组，图片段 base64://）并发 send_group/private_forward_msg 动作。
+    async sendRecord(wire: RecordWire) {
+      const conn = active;
+      if (conn === null || !conn.open) {
+        throw new Error(tt("ob_ws_unreachable", { url: wsUrl, reason: "连接未就绪（断线重连中）" }));
+      }
+      const messages = wire.nodes.map((n): ObOutSegment => {
+        const content: ObOutSegment[] = [];
+        if (n.text !== "") content.push({ type: "text", data: { text: n.text } });
+        if (n.imageHandle !== undefined) {
+          const mat = materials.get(n.imageHandle);
+          if (mat === undefined) throw new Error(tt("ob_handle_missing"));
+          materials.delete(n.imageHandle); // 单次使用（与 send_media 同纪律）
+          content.push({ type: "image", data: { file: `base64://${mat.buffer.toString("base64")}` } });
+        }
+        return {
+          type: "node",
+          data: {
+            user_id: obIdParam(n.authorId),
+            nickname: n.authorName,
+            content,
+          },
+        };
+      });
+      const action =
+        wire.scope === "group" ? "send_group_forward_msg" : "send_private_forward_msg";
+      const params: ObParams =
+        wire.scope === "group"
+          ? { group_id: obIdParam(wire.target), messages }
+          : { user_id: obIdParam(wire.target), messages };
+      try {
+        const res = await conn.call(action, params, ObMessageIdResultSchema);
+        return { providerMsgId: obIdStr(res.message_id) };
+      } catch (e) {
+        throw new Error(tt("ob_record_failed", { reason: describeObFailure(e instanceof Error ? e : new Error(String(e))) }));
       }
     },
     async uploadMedia(wire: UploadMediaWire) {

@@ -69,7 +69,12 @@ function startFakeBot(opts: { selfId: string; token?: string }): Promise<FakeBot
         let resultData: { user_id?: number; nickname?: string; message_id?: number } | null = null;
         if (msg.action === "get_login_info") {
           resultData = { user_id: Number(opts.selfId), nickname: "fake-bot" };
-        } else if (msg.action === "send_group_msg" || msg.action === "send_private_msg") {
+        } else if (
+          msg.action === "send_group_msg" ||
+          msg.action === "send_private_msg" ||
+          msg.action === "send_group_forward_msg" ||
+          msg.action === "send_private_forward_msg"
+        ) {
           resultData = { message_id: 9001 };
         }
         ws.send(JSON.stringify({ status: "ok", retcode: 0, data: resultData, echo: msg.echo }));
@@ -328,6 +333,88 @@ test("proactive：send_group_msg 段形状（AT 标签 → at 段 + 文本）", 
   } finally {
     await h.stop();
     await fake.close();
+  }
+});
+
+test("sendRecord：send_group_forward_msg 节点形状（text+image 混排 → node 段）", async () => {
+  const fake = await startFakeBot({ selfId: SELF });
+  const h = await readyInstance(fake);
+  try {
+    const { handle } = await h.inst.net.uploadMedia!({
+      botId: BOT,
+      target: "987654",
+      scope: "group",
+      kind: "image",
+      source: { kind: "b64", data: Buffer.from("png-bytes").toString("base64") },
+    });
+    const receipt = await h.inst.net.sendRecord!({
+      botId: BOT,
+      target: "987654",
+      scope: "group",
+      nodes: [
+        { authorId: "111", authorName: "甲", text: "第一条" },
+        { authorId: "222", authorName: "乙", text: "看图", imageHandle: handle },
+        { authorId: "333", authorName: "丙", text: "" },
+      ],
+    });
+    assert.equal(receipt.providerMsgId, "9001");
+    const call = fake.actions().find((a) => a.action === "send_group_forward_msg");
+    assert.ok(call !== undefined);
+    assert.equal(call.params?.["group_id"], 987654);
+    const nodes = z.array(ObSegmentSchema).parse(call.params?.["messages"]);
+    assert.equal(nodes.length, 3);
+    assert.equal(nodes[0]!.type, "node");
+    const n0 = nodes[0]!.data as { user_id: number; nickname: string; content: Array<{ type: string; data: { text?: string; file?: string } }> };
+    assert.equal(n0.user_id, 111);
+    assert.equal(n0.nickname, "甲");
+    assert.deepEqual(n0.content, [{ type: "text", data: { text: "第一条" } }]);
+    const n1 = nodes[1]!.data as typeof n0;
+    assert.deepEqual(n1.content, [
+      { type: "text", data: { text: "看图" } },
+      { type: "image", data: { file: `base64://${Buffer.from("png-bytes").toString("base64")}` } },
+    ]);
+    const n2 = nodes[2]!.data as typeof n0;
+    assert.deepEqual(n2.content, []);
+  } finally {
+    await h.stop();
+    await fake.close();
+  }
+});
+
+test("sendRecord：私聊 → send_private_forward_msg；断线 → 可操作错误", async () => {
+  const fake = await startFakeBot({ selfId: SELF });
+  const h = await readyInstance(fake);
+  try {
+    await h.inst.net.sendRecord!({
+      botId: BOT,
+      target: "1923966381",
+      scope: "chat",
+      nodes: [{ authorId: "111", authorName: "甲", text: "私聊记录" }],
+    });
+    const call = fake.actions().find((a) => a.action === "send_private_forward_msg");
+    assert.ok(call !== undefined);
+    assert.equal(call.params?.["user_id"], 1923966381);
+  } finally {
+    await h.stop();
+    await fake.close();
+  }
+  // 断线后调用 → 可操作错误（不炸进程）
+  const fake2 = await startFakeBot({ selfId: SELF });
+  const h2 = await readyInstance(fake2);
+  try {
+    await h2.stop();
+    await assert.rejects(
+      () =>
+        h2.inst.net.sendRecord!({
+          botId: BOT,
+          target: "987654",
+          scope: "group",
+          nodes: [{ authorId: "1", authorName: "a", text: "x" }],
+        }),
+      /连接未就绪/,
+    );
+  } finally {
+    await fake2.close();
   }
 });
 

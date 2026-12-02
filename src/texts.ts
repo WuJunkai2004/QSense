@@ -26,6 +26,8 @@ const zh = {
   ob_empty_message: "消息内容为空（文本与媒体均缺失）。",
   ob_handle_missing:
     "媒体句柄不存在或已过期（handle 由 uploadMedia 签发、单次使用、TTL 15 分钟）。",
+  ob_record_failed:
+    "聊天记录发送失败（send_group/private_forward_msg）：{reason}。对方实现若不支持 forward 动作，会在此报错。",
 } as const;
 
 type Translation = Record<keyof typeof zh, string>;
@@ -54,6 +56,8 @@ const en: Translation = {
   ob_empty_message: "Message content is empty (no text and no media).",
   ob_handle_missing:
     "Media handle missing or expired (handles are issued by uploadMedia, single-use, TTL 15 minutes).",
+  ob_record_failed:
+    "Chat-record send failed (send_group/private_forward_msg): {reason}. An implementation without the forward action errors here.",
 };
 
 export type Lang = "zh" | "en";

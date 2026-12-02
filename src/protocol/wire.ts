@@ -130,7 +130,15 @@ export type ObOutSegment =
   | { type: "image"; data: { file: string } }
   | { type: "record"; data: { file: string } }
   | { type: "video"; data: { file: string } }
-  | { type: "file"; data: { file: string; name?: string } };
+  | { type: "file"; data: { file: string; name?: string } }
+  | {
+      type: "node";
+      data: {
+        user_id?: string | number;
+        nickname?: string;
+        content?: ObOutSegment[];
+      };
+    };
 
 /** 动作 params 值域（JSON 可序列化的具体联合；禁万能字典） */
 export type ObParams = Record<

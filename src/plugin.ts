@@ -23,8 +23,10 @@ import type {
   ConnectorPlugin,
   NormalizedInbound,
   PluginContext,
+  RecordNode,
 } from "@qsense/connector-sdk";
-import { formatZodIssues } from "@qsense/connector-sdk";
+import { formatZodIssues, pluginTool } from "@qsense/connector-sdk";
+import { z } from "zod";
 import { normalizeOnebotInbound } from "./inbound/parser";
 import { ObLoginInfoSchema, OnebotInboundPayloadSchema, obIdStr } from "./protocol/wire";
 import { createOnebotInstance } from "./instance";
@@ -64,7 +66,7 @@ export function createOnebotConnector(
 
   return {
     id: "onebot",
-    sdkRange: "^2.6.0",
+    sdkRange: "^2.7.0",
     title: "OneBot v11",
     caps: {
       scopes: ["group", "c2c"],
@@ -73,6 +75,7 @@ export function createOnebotConnector(
       passiveWindow: false,
       quota: false,
       proactiveOptIn: false, // OneBot：无 opt 事件概念，凭号码直发
+      sendRecord: true, // NapCat 风格 send_group/private_forward_msg（聊天记录卡片）
     },
     // 解读权在本插件：core ingest 按 payload.platform="onebot" 路由到此。
     // 信封先过 wire schema；形状违规时记录 warn 并丢弃。路由已保证 platform
@@ -134,7 +137,103 @@ export function createOnebotConnector(
 - No official send-rate API exists; rate limiting is left to the OneBot implementation.
 `,
     },
-    tools: [],
+    tools: [
+      pluginTool({
+        name: "send_record",
+        description:
+          "发送合并转发（聊天记录）卡片：从零生造一组对话节点渲染为聊天记录样式。nodes 每项三选一：{author, text} 文本节点 / {author, text, image} 图文节点（image 来源同 send_media：asset:<id> 推荐 / http(s) URL / data: 小图）/ {quote_msg_id} 快照节点（引用会话内已有消息，生成该消息的快照行）。author=成员 id（唯一前缀缩写或全量，bot 自身 id 直通）；name 省略时自动用名册昵称。门禁与 send 相同（总开关+群白名单），幂等账本与自发补记同 send（browse/get_records 可回读）。适合汇总多事项、演示对话、分条叙述；单条普通消息请用 send。",
+        inputSchema: {
+          type: "object",
+          required: ["id", "nodes"],
+          properties: {
+            id: {
+              type: "string",
+              description: "目标会话 id（群或私聊；list_all/list_new 的 conversations[].id，缩写/全量均可）",
+            },
+            nodes: {
+              type: "array",
+              description:
+                "记录节点（1-100 个，按序渲染）：{author, name?, text} / {author, name?, text, image} / {quote_msg_id} 三选一",
+              items: {
+                type: "object",
+                properties: {
+                  author: {
+                    type: "string",
+                    description: "自定义节点：作者成员 id（缩写/全量/bot 自身 id）",
+                  },
+                  name: {
+                    type: "string",
+                    description: "自定义节点：作者显示名（省略=自动用名册昵称）",
+                  },
+                  text: {
+                    type: "string",
+                    description: "自定义节点：正文（与 image 至少一项）",
+                  },
+                  image: {
+                    type: "string",
+                    description: "自定义节点：图片来源（asset:<id> / http(s) URL / data: base64 小图）",
+                  },
+                  quote_msg_id: {
+                    type: "string",
+                    description: "快照节点：引用会话内已有消息 id（与本节点其他字段互斥）",
+                  },
+                },
+              },
+            },
+          },
+        },
+        argsSchema: z.object({
+          id: z.string().min(1),
+          nodes: z
+            .array(
+              z
+                .object({
+                  author: z.string().optional(),
+                  name: z.string().optional(),
+                  text: z.string().optional(),
+                  image: z.string().optional(),
+                  quote_msg_id: z.string().optional(),
+                })
+                .refine(
+                  (n) =>
+                    n.quote_msg_id !== undefined ||
+                    (n.author !== undefined && n.author !== "" && (n.text !== undefined || n.image !== undefined)),
+                  {
+                    message:
+                      "节点三选一：{author, text} / {author, text, image} / {quote_msg_id}（quote_msg_id 与 author/text/image 互斥；自定义节点 author 必填且 text/image 至少一项）",
+                  },
+                ),
+            )
+            .min(1)
+            .max(100),
+        }),
+        run: async (args, ctx) => {
+          const nodes: RecordNode[] = args.nodes.map((n) =>
+            n.quote_msg_id !== undefined
+              ? { kind: "quote", msgId: n.quote_msg_id }
+              : {
+                  kind: "custom",
+                  authorId: n.author ?? "",
+                  authorName: n.name ?? "",
+                  text: n.text ?? "",
+                  ...(n.image !== undefined ? { image: n.image } : {}),
+                },
+          );
+          const receipt = await ctx.host.sendRecord(args.id, nodes);
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  status: "sent",
+                  provider_msg_id: receipt.providerMsgId,
+                }),
+              },
+            ],
+          };
+        },
+      }),
+    ],
     hooks: {
       verifyCredential: async (credential) => {
         // 两级校验：凭证形制 → 连 WS 拉 get_login_info（真伪 + 号一致性）。
