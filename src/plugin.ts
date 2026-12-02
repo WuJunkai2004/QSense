@@ -141,7 +141,7 @@ export function createOnebotConnector(
       pluginTool({
         name: "send_record",
         description:
-          "发送合并转发（聊天记录）卡片：从零生造一组对话节点渲染为聊天记录样式。nodes 每项三选一：{author, text} 文本节点 / {author, text, image} 图文节点（image 来源同 send_media：asset:<id> 推荐 / http(s) URL / data: 小图）/ {quote_msg_id} 快照节点（引用会话内已有消息，生成该消息的快照行）。author=成员 id（唯一前缀缩写或全量，bot 自身 id 直通）；name 省略时自动用名册昵称。门禁与 send 相同（总开关+群白名单），幂等账本与自发补记同 send（browse/get_records 可回读）。适合汇总多事项、演示对话、分条叙述；单条普通消息请用 send。",
+          "发送合并转发（聊天记录）卡片：从零生造一组对话节点渲染为聊天记录样式。nodes 每项三选一：{author, text} 文本节点 / {author, text, image} 图文节点（image 来源同 send_media：asset:<id> 推荐 / http(s) URL / data: 小图）/ {quote_msg_id} 快照节点（引用会话内已有消息，生成该消息的快照行）。author=成员 id（唯一前缀缩写或全量，bot 自身 id 直通）；name 省略时自动用名册昵称。门禁与 send 相同（总开关+群白名单），幂等账本与自发补记同 send（browse/get_records 可回读）。注意：节点 text 不支持 AT（@提及，写 <@…> 会被拒绝）；引用快照行里的 AT 自动脱敏为 [AT]。适合汇总多事项、演示对话、分条叙述；单条普通消息请用 send。",
         inputSchema: {
           type: "object",
           required: ["id", "nodes"],
