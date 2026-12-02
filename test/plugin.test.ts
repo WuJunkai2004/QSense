@@ -15,7 +15,7 @@ const plugin = createQqConnector();
 
 test("声明面：id/sdkRange/caps/credentialSchema/login/quota 工具形状", () => {
   assert.equal(plugin.id, "qq");
-  assert.equal(plugin.sdkRange, "^2.0.0");
+  assert.equal(plugin.sdkRange, "^2.6.0");
   assert.deepEqual(plugin.caps.scopes, ["group", "c2c"]);
   assert.equal(plugin.caps.passiveWindow, true, "群 5min/单聊 60min 被动窗口");
   assert.equal(plugin.caps.quota, true, "QQ 专属额度记账（quota 工具的依据）");

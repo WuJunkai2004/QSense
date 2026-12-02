@@ -27,6 +27,7 @@ import type {
   SessionScope,
   UploadMediaWire,
 } from "@qsense/connector-sdk";
+import { QS_AT_DETECT_RE, QS_AT_USER_TAG_RE, QS_AT_EVERYONE } from "@qsense/connector-sdk";
 import { flatLogMeta } from "../protocol/logmeta";
 import { tt } from "../texts";
 
@@ -80,6 +81,22 @@ function messageReferenceOf(
       };
 }
 
+// —— 出站 AT 转译（谁家的词汇谁解析，2026-12-02 解耦）——
+// core 翻译产物是 SDK 平台中立标记 `<qs-at id="…"/>`（connector-sdk/src/at.ts）；
+// 官方 `<qqbot-at-user>` 词汇自解耦起只存在于本包。官方格式直写（不经 core 翻译）
+// 仍兼容：AT 标签仅 markdown 消息渲染（官方「文本交互」页），检测到即强制 msg_type=2。
+
+/** 官方出站 AT 标签检出（user/everyone；强制 markdown 判定用） */
+const OFFICIAL_AT_RE = /<qqbot-at-(?:user|everyone)\b/;
+
+/** SDK 中立标记 → 官方 markdown 标签（成员+everyone 两形态；无标记零开销） */
+export function translateOutboundAt(content: string): string {
+  if (!QS_AT_DETECT_RE.test(content)) return content;
+  return content
+    .replaceAll(QS_AT_USER_TAG_RE, '<qqbot-at-user id="$1"/>')
+    .replaceAll(`<${QS_AT_EVERYONE}/>`, "<qqbot-at-everyone/>");
+}
+
 /**
  * 官方发送消息体线格式（真机验证规格，勿改）：msg_type 判别联合——
  * 0=文本(content) / 2=Markdown(markdown.content，无顶层 content) / 7=富媒体
@@ -109,6 +126,8 @@ export type QqSendBody =
 /** 被动回复线格式（msg_type 7/2/0；msg_id+msg_seq 由 core 幂等账本保证存在） */
 export function buildReplyBody(wire: ReplyWire): QqSendBody {
   const ref = messageReferenceOf(wire.quoteMsgId);
+  const content = translateOutboundAt(wire.content);
+  const asMarkdown = wire.markdown === true || OFFICIAL_AT_RE.test(content);
   const base: SendBodyBase = {
     ...(wire.msgId !== undefined ? { msg_id: wire.msgId } : {}),
     ...(wire.msgSeq !== undefined ? { msg_seq: wire.msgSeq } : {}),
@@ -119,42 +138,45 @@ export function buildReplyBody(wire: ReplyWire): QqSendBody {
     return {
       ...base,
       msg_type: 7,
-      content: wire.content,
+      content,
       media: { file_info: wire.media.handle },
     };
   }
-  if (wire.markdown === true) {
+  if (asMarkdown) {
+    // 出站 AT 标签（<qqbot-at-user 等，官方「文本交互」页）仅 markdown 消息渲染
     return {
       ...base,
       msg_type: 2,
-      markdown: { content: wire.content },
+      markdown: { content },
     };
   }
-  return { ...base, msg_type: 0, content: wire.content };
+  return { ...base, msg_type: 0, content };
 }
 
 /** 主动消息线格式（无 msg_id/msg_seq；msg_type 7/2/0；引用块照常受理） */
 export function buildProactiveBody(wire: ProactiveWire): QqSendBody {
   const ref = messageReferenceOf(wire.quoteMsgId);
+  const content = translateOutboundAt(wire.content);
+  const asMarkdown = wire.markdown === true || OFFICIAL_AT_RE.test(content);
   if (wire.media !== undefined) {
     return {
       msg_type: 7,
       media: { file_info: wire.media.handle },
-      content: wire.content,
+      content,
       ...(ref !== undefined ? { message_reference: ref } : {}),
     };
   }
-  if (wire.markdown === true) {
+  if (asMarkdown) {
     // 出站 AT 标签（<qqbot-at-user 等，官方「文本交互」页）仅 markdown 消息渲染
     return {
       msg_type: 2,
-      markdown: { content: wire.content },
+      markdown: { content },
       ...(ref !== undefined ? { message_reference: ref } : {}),
     };
   }
   return {
     msg_type: 0,
-    content: wire.content,
+    content,
     ...(ref !== undefined ? { message_reference: ref } : {}),
   };
 }

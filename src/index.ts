@@ -18,6 +18,7 @@ export {
   createQqNet,
   scopeToApi,
   appOfCreds,
+  translateOutboundAt,
   type QQSendApi,
   type QqSendBody,
 } from "./transport/net";

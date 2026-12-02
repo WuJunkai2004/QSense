@@ -106,7 +106,7 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
 
   return {
     id: "qq",
-    sdkRange: "^2.0.0",
+    sdkRange: "^2.6.0",
     title: "QQ 官方机器人",
     caps: {
       scopes: ["group", "c2c"],

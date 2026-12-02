@@ -164,12 +164,13 @@ test("proactiveBody：主动消息无 msg_id/msg_seq；文本/媒体/引用块�
     message_reference: { message_id: "M_OLD", ignore_get_message_error: true },
   });
 
-  // markdown 形态（出站 AT 标签仅 markdown 渲染；2026-11-19 官方「文本交互」页）
+  // markdown 形态（出站 AT 标签仅 markdown 渲染；2026-11-19 官方「文本交互」页）。
+  // 解耦（2026-12-02）：core 翻译产物是 SDK 中立标记 `<qs-at>`，本包转译官方标签。
   const md = buildProactiveBody({
     botId: "1",
     target: "G1",
     scope: "group",
-    content: "<qqbot-at-user id=\"U1\"/> 早",
+    content: "<qs-at id=\"U1\"/> 早",
     markdown: true,
   });
   assert.deepEqual(md, { msg_type: 2, markdown: { content: "<qqbot-at-user id=\"U1\"/> 早" } });
@@ -178,7 +179,7 @@ test("proactiveBody：主动消息无 msg_id/msg_seq；文本/媒体/引用块�
     botId: "1",
     target: "G1",
     scope: "group",
-    content: "<qqbot-at-user id=\"U1\"/> 早",
+    content: "<qs-at id=\"U1\"/> 早",
     markdown: true,
     quoteMsgId: "M_OLD",
   });
@@ -187,6 +188,44 @@ test("proactiveBody：主动消息无 msg_id/msg_seq；文本/媒体/引用块�
     markdown: { content: "<qqbot-at-user id=\"U1\"/> 早" },
     message_reference: { message_id: "M_OLD", ignore_get_message_error: true },
   });
+
+  // 中立标记直写（core 未升级 markdown）→ 本包按 AT 标签检出强制 msg_type=2
+  const mdForced = buildProactiveBody({
+    botId: "1",
+    target: "G1",
+    scope: "group",
+    content: "<qs-at id=\"U1\"/> 直写",
+    markdown: false,
+  });
+  assert.deepEqual(mdForced, { msg_type: 2, markdown: { content: "<qqbot-at-user id=\"U1\"/> 直写" } });
+
+  // everyone 形态同样转译；官方格式直写透传兼容（词汇归本包，向后兼容既有用法）
+  const mdEveryone = buildProactiveBody({
+    botId: "1",
+    target: "G1",
+    scope: "group",
+    content: "<qs-at-everyone/> 集合",
+    markdown: false,
+  });
+  assert.deepEqual(mdEveryone, { msg_type: 2, markdown: { content: "<qqbot-at-everyone/> 集合" } });
+  const mdLegacy = buildProactiveBody({
+    botId: "1",
+    target: "G1",
+    scope: "group",
+    content: "<qqbot-at-user id=\"U1\"/> 官方直写",
+    markdown: false,
+  });
+  assert.deepEqual(mdLegacy, { msg_type: 2, markdown: { content: "<qqbot-at-user id=\"U1\"/> 官方直写" } });
+
+  // 无 AT：纯文本不误升级（无标记零开销路径）
+  const plain = buildProactiveBody({
+    botId: "1",
+    target: "G1",
+    scope: "group",
+    content: "早",
+    markdown: false,
+  });
+  assert.deepEqual(plain, { msg_type: 0, content: "早" });
 });
 
 test("scopeToApi：core 会话形态标签 → 官方 API scope（chat→c2c，group→group）", () => {
