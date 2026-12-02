@@ -14,3 +14,7 @@
 	path = packages/connector-weixin
 	url = https://github.com/WuJunkai2004/QSense.git
 	branch = connector/wx
+[submodule "packages/connector-onebot"]
+	path = packages/connector-onebot
+	url = https://github.com/WuJunkai2004/QSense.git
+	branch = connector/onebot
