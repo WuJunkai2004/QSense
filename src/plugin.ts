@@ -101,7 +101,7 @@ export function createWeixinConnector(
 
   return {
     id: "weixin",
-    sdkRange: "^2.0.0",
+    sdkRange: "^2.6.0",
     title: "微信（iLink）",
     caps: {
       scopes: ["chat"],

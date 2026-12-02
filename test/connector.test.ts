@@ -345,6 +345,17 @@ test("net.proactive 文本：sendmessage 线格式（BOT/FINISH/单 item/context
   assert.match(sent.client_id!, /^qsense-weixin:\d+-[0-9a-f]{8}$/);
   assert.match(sent.run_id!, /^[0-9a-f-]{36}$/);
   assert.equal("message_id" in sent, false);
+  // AT 标记还原：core 中立翻译产物 `<qs-at>` 在 iLink 无渲染语义 → 还原 `<@id>` 字面
+  await inst.net.proactive!({
+    botId: BOT,
+    target: USER,
+    scope: "chat",
+    content: '叫 <qs-at id="U2"/> 看',
+  });
+  const sentAt = sendsOf(fake)[1]!;
+  assert.deepEqual(sentAt.item_list, [
+    { type: MessageItemType.TEXT, text_item: { text: "叫 <@U2> 看" } },
+  ]);
   // 自发消息进引用缓存（供用户引用 bot 消息时解析正文）
   const quotes = JSON.parse(fx.state.get("quote-cache") ?? "null") as { q: Array<[string, string]> };
   assert.ok(quotes.q.some(([id, t]) => id === "9001" && t === "收到"));

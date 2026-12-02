@@ -34,7 +34,7 @@ import type {
   RecallWire,
   UploadMediaWire,
 } from "@qsense/connector-sdk";
-import { parseJsonWith } from "@qsense/connector-sdk";
+import { parseJsonWith, restoreNeutralAt } from "@qsense/connector-sdk";
 import { z } from "zod";
 import {
   LONG_POLL_TIMEOUT_MS,
@@ -439,7 +439,9 @@ export function createWeixinInstance(deps: WeixinInstanceDeps): ConnectorInstanc
   async function sendWire(wire: ProactiveWire): Promise<{ providerMsgId: string }> {
     const to = wire.target.trim();
     if (to === "") throw new WeixinError(tt("wx_target_invalid"));
-    const text = wire.content ?? "";
+    // AT 标记还原：core 翻译产物是 SDK 中立标记 `<qs-at>`，iLink 无 AT 渲染语义，
+    // 还原入站形态 `<@id>` 字面（不做 AT 渲染）
+    const text = restoreNeutralAt(wire.content ?? "");
     const chars = [...text].length;
     if (chars > MAX_TEXT_CHARS) {
       throw new WeixinError(tt("wx_content_too_long", { len: chars }));
