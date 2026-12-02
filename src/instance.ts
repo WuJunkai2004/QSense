@@ -1,0 +1,260 @@
+// OneBot v11 连接器实例（每 bot 一个）：正向 WS 连接生命周期 + 状态上报 +
+// 原始事件上行（host.ingest）+ 发送原语（net.*）。
+//
+// 连接循环（与 QQ WS Gateway / Telegram 长轮询的本质差异）：
+// - 连接即会话：断线重连后无 RESUME/游标补发语义——断线期间的事件由 OneBot
+//   实现自行决定是否补推（多数实现不补）；至少一次语义由 core 按 msg_id 幂等
+//   入库兜底，本包不做本地补拉（标准无此接口）。
+// - 连接核对：每次（重）连后先 get_login_info，与注册的 appid 核对——不符即
+//   fatal 断开（服务端换了号继续跑会串数据）。与截图参考语义一致：连上后先
+//   核对登录的是不是机器人号，不是就断开。
+// - 活性判定：应用层心跳（meta_event heartbeat / 任何事件刷新 lastActivity）+
+//   看门狗（阈值 = heartbeat interval × 3，下限 60s）超时强制 close 触发重连。
+// - fatal 分档：401（token 错）/ 号不一致 → fatal 不再重试；其余（连不上、
+//   核对超时、运行中断开）→ disconnected + 指数退避重连。
+//
+// 无被动窗口/无额度（caps 同 Telegram 形态）：发送只有 proactive 通道；标准
+// 无官方速率约束，本包不加节流（README 记录风险声明）。
+
+import type {
+  ConnectorInstance,
+  ConnectorNet,
+  PluginContext,
+  ProactiveWire,
+  RecallWire,
+  ReplyWire,
+  UploadMediaWire,
+} from "@qsense/connector-sdk";
+import { ObLoginInfoSchema, ObMessageIdResultSchema, ObUnitResultSchema, obIdParam, obIdStr, type ObEvent, type ObOutSegment, type ObParams } from "./protocol/wire";
+import { buildOutSegments, mediaSegment, type ObMaterial } from "./transport/outbound";
+import { connectOnebotWs, describeObFailure, OnebotAuthError, type OnebotWs } from "./transport/ws";
+import { tt } from "./texts";
+
+export interface OnebotInstanceDeps {
+  ctx: PluginContext;
+  botId: string;
+  /** 正向 WS 地址（ws:// 或 wss://；不含 access_token） */
+  wsUrl: string;
+  /** access_token（可空串 = 对方未启用） */
+  token: string;
+  /** 注册的机器人号（appid；连接核对基准） */
+  selfId: string;
+}
+
+/** 上传素材句柄 TTL：core uploadMedia → 立即 send，15 分钟富余（单次使用） */
+const MEDIA_HANDLE_TTL_MS = 15 * 60_000;
+/** 看门狗巡检间隔 */
+const WATCHDOG_TICK_MS = 15_000;
+/** 心跳阈值下限（interval 未知/过小时的保守底） */
+const HEARTBEAT_MIN_MS = 60_000;
+/** 心跳缺省假设（标准建议值量级；首个 heartbeat 事件后校准） */
+const HEARTBEAT_DEFAULT_MS = 90_000;
+
+export function createOnebotInstance(deps: OnebotInstanceDeps): ConnectorInstance {
+  const { ctx, botId, wsUrl, token, selfId } = deps;
+  const kit = ctx.net;
+  const log = ctx.log.child("ws").child(botId);
+  let controller: AbortController | null = null;
+  let loop: Promise<void> | null = null;
+  let active: OnebotWs | null = null;
+
+  // —— 上传素材区（handle → 已物化字节；core uploadMedia 后立即 send） ——
+  interface MaterialEntry extends ObMaterial {
+    createdAt: number;
+  }
+  const materials = new Map<string, MaterialEntry>();
+  let handleSeq = 0;
+
+  function sweepMaterials(): void {
+    const now = kit.now();
+    for (const [key, v] of materials) {
+      if (now - v.createdAt > MEDIA_HANDLE_TTL_MS) materials.delete(key);
+    }
+  }
+
+  /** 事件上行（core ingest 表驱动按 platform 路由回 plugin.normalize 解读） */
+  function ingestEvent(ev: ObEvent): void {
+    ctx.ingest({
+      botId,
+      payload: { platform: "onebot", event: ev },
+      receivedAt: kit.now(),
+    });
+  }
+
+  /** 发送公共尾段：buildOutSegments → send_group_msg / send_private_msg */
+  async function sendWire(
+    wire: Pick<ProactiveWire, "target" | "scope" | "content" | "quoteMsgId" | "media">,
+  ): Promise<{ providerMsgId: string }> {
+    const conn = active;
+    if (conn === null || !conn.open) {
+      throw new Error(tt("ob_ws_unreachable", { url: wsUrl, reason: "连接未就绪（断线重连中）" }));
+    }
+    let mediaSeg: ObOutSegment | undefined;
+    if (wire.media !== undefined) {
+      const mat = materials.get(wire.media.handle);
+      if (mat === undefined) throw new Error(tt("ob_handle_missing"));
+      materials.delete(wire.media.handle); // 单次使用（与 request_upload 票据同纪律）
+      mediaSeg = mediaSegment(wire.media, mat);
+    }
+    const segments = buildOutSegments(
+      wire.content,
+      mediaSeg === undefined ? undefined : { segment: mediaSeg },
+      wire.quoteMsgId,
+    );
+    const action = wire.scope === "group" ? "send_group_msg" : "send_private_msg";
+    const params: ObParams =
+      wire.scope === "group"
+        ? { group_id: obIdParam(wire.target), message: segments }
+        : { user_id: obIdParam(wire.target), message: segments };
+    const res = await conn.call(action, params, ObMessageIdResultSchema);
+    return { providerMsgId: obIdStr(res.message_id) };
+  }
+
+  const net: ConnectorNet = {
+    // passiveWindow=false 平台的唯一发送通道
+    async proactive(wire: ProactiveWire) {
+      try {
+        return await sendWire(wire);
+      } catch (e) {
+        throw new Error(describeObFailure(e instanceof Error ? e : new Error(String(e))));
+      }
+    },
+    // 契约兼容别名（passiveWindow=false 平台 core 不会路由到此）：
+    // OneBot 无被动窗口，"被动回复"即普通发送（msgId 忽略）。
+    async reply(wire: ReplyWire) {
+      try {
+        return await sendWire({
+          target: wire.target,
+          scope: wire.scope,
+          content: wire.content,
+          quoteMsgId: wire.quoteMsgId,
+          media: wire.media,
+        });
+      } catch (e) {
+        throw new Error(describeObFailure(e instanceof Error ? e : new Error(String(e))));
+      }
+    },
+    async recall(wire: RecallWire) {
+      const conn = active;
+      if (conn === null || !conn.open) {
+        throw new Error(tt("ob_ws_unreachable", { url: wsUrl, reason: "连接未就绪（断线重连中）" }));
+      }
+      try {
+        await conn.call("delete_msg", { message_id: obIdParam(wire.providerMsgId) }, ObUnitResultSchema);
+      } catch (e) {
+        throw new Error(tt("ob_recall_failed", { reason: describeObFailure(e instanceof Error ? e : new Error(String(e))) }));
+      }
+    },
+    async uploadMedia(wire: UploadMediaWire) {
+      sweepMaterials();
+      const m = await kit.materialize(wire.source);
+      const handle = `obm-${kit.now()}-${(handleSeq += 1)}`;
+      materials.set(handle, {
+        buffer: m.buf,
+        fileName: wire.fileName ?? m.name ?? "",
+        createdAt: kit.now(),
+      });
+      return { handle };
+    },
+  };
+
+  /** 连接主循环：connect → get_login_info 核对 → 事件挂接 → 挂起等断开 → 退避重连 */
+  async function runLoop(signal: AbortSignal): Promise<void> {
+    const bo = kit.backoff({ retryMs: 1000, backoffMs: 2, maxDelayMs: 30_000 });
+    while (!signal.aborted) {
+      // 1. 连接（401 = token 错，fatal 不重试）
+      let conn: OnebotWs;
+      try {
+        conn = await connectOnebotWs(wsUrl, token, { log, signal });
+      } catch (e) {
+        const err = e instanceof Error ? e : new Error(String(e));
+        if (signal.aborted) return;
+        if (err instanceof OnebotAuthError) {
+          log.error(err.message);
+          ctx.reportStatus({ state: "fatal", detail: "WebSocket 令牌被拒（握手 401）" });
+          return;
+        }
+        ctx.reportStatus({ state: "disconnected" });
+        log.warn("连接失败（退避重试）", { reason: err.message });
+        await kit.sleep(bo.fail(), signal).catch(() => undefined); // abort 静默退出（主循环条件检测）
+        continue;
+      }
+      active = conn;
+      // 2. 连接核对：登录号必须等于注册机器人号（不符即断开——防串数据）
+      try {
+        const me = await conn.call("get_login_info", {}, ObLoginInfoSchema);
+        const actual = obIdStr(me.user_id);
+        if (actual !== selfId) {
+          conn.close();
+          log.error(tt("ob_appid_mismatch", { actual, expected: selfId }));
+          ctx.reportStatus({ state: "fatal", detail: `服务端登录号 ${actual} 与注册机器人号 ${selfId} 不符` });
+          return;
+        }
+      } catch (e) {
+        conn.close();
+        if (signal.aborted) return;
+        ctx.reportStatus({ state: "disconnected" });
+        log.warn("get_login_info 核对失败（退避重试）", {
+          reason: e instanceof Error ? e.message : String(e),
+        });
+        await kit.sleep(bo.fail(), signal).catch(() => undefined); // abort 静默退出（主循环条件检测）
+        continue;
+      }
+      // 3. 事件挂接 + 活性看门狗
+      let lastActivity = kit.now();
+      let heartbeatMs = HEARTBEAT_DEFAULT_MS;
+      conn.onEvent((ev) => {
+        lastActivity = kit.now();
+        if (ev.post_type === "meta_event") {
+          // 心跳/lifecycle 只作活性证据，不入 ingest；interval（秒）校准看门狗阈值
+          if (ev.meta_event_type === "heartbeat" && ev.interval !== undefined && Number.isFinite(ev.interval) && ev.interval > 0) {
+            heartbeatMs = Math.max(ev.interval * 3000, HEARTBEAT_MIN_MS);
+          }
+          return;
+        }
+        ingestEvent(ev);
+      });
+      const watchdog = setInterval(() => {
+        if (kit.now() - lastActivity > heartbeatMs) {
+          log.warn("心跳超时（强制重连）", { thresholdMs: heartbeatMs });
+          conn.close(); // closed resolve → 主循环退避重连
+        }
+      }, WATCHDOG_TICK_MS);
+      watchdog.unref();
+      bo.reset();
+      ctx.reportStatus({ state: "ready" });
+      log.info("onebot 连接就绪");
+      // 4. 挂起直到断开
+      await conn.closed;
+      clearInterval(watchdog);
+      active = null;
+      if (signal.aborted) return;
+      ctx.reportStatus({ state: "disconnected" });
+      log.warn("连接断开（退避重连）");
+      await kit.sleep(bo.fail(), signal).catch(() => undefined); // abort 静默退出（主循环条件检测）
+    }
+  }
+
+  const instance: ConnectorInstance = {
+    net,
+    start(): Promise<void> {
+      if (loop !== null) return loop;
+      const c = new AbortController();
+      controller = c;
+      loop = runLoop(c.signal).finally(() => {
+        loop = null;
+        controller = null;
+        active?.close();
+        active = null;
+      });
+      return loop;
+    },
+    stop(): void {
+      controller?.abort();
+      controller = null;
+      active?.close();
+      active = null;
+    },
+  };
+  return instance;
+}

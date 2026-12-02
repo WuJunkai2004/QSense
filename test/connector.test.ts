@@ -1,0 +1,430 @@
+// OneBot v11 连接器单测（本地 ws server 假件驱动，零真实网络）：
+// conformance harness（声明面 + 生命周期 + normalize 形状）、verifyCredential
+// 分档、实例生命周期（连接核对/事件 ingest/状态上报/安静退出）、发送原语
+// （段形状/AT 解析/媒体 base64/句柄单次使用/撤回）、断线降级、号不符 fatal。
+// Sender caps 路由归主仓 sender.test.ts（核心策略权威层，R2.2 去重）。
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { runConformance } from "@qsense/connector-sdk";
+import type { ConnectorInstance, ConnectorPlugin, ConnectorStatus, PluginContext } from "@qsense/connector-sdk";
+import { createTestHost, type TestHostHandle } from "@qsense/connector-testkit";
+import { WebSocketServer, WebSocket } from "ws";
+import type { AddressInfo } from "node:net";
+import { createOnebotConnector } from "../src/index";
+import type { ObOutSegment } from "../src/protocol/wire";
+
+const SELF = "2536456661";
+const BOT = "bot-onebot";
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function waitFor(cond: () => boolean, label = "condition", timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error(`waitFor 超时：${label}`);
+    await sleep(20);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 假 OneBot 实现（本地正向 WS 服务端）：握手 token 校验（verifyClient → 401）、
+// 动作按 echo 回应答、事件广播。覆盖 fake 的收发审计面供断言。
+// ---------------------------------------------------------------------------
+
+interface FakeAction {
+  action: string;
+  params: Record<string, unknown>;
+  echo: unknown;
+}
+
+interface FakeBotHandle {
+  url: string;
+  push(ev: object): void;
+  actions(): FakeAction[];
+  connectionCount(): number;
+  close(): Promise<void>;
+}
+
+function startFakeBot(opts: { selfId: string; token?: string }): Promise<FakeBotHandle> {
+  return new Promise((resolve, reject) => {
+    const received: FakeAction[] = [];
+    const conns: WebSocket[] = [];
+    const wss = new WebSocketServer({
+      port: 0,
+      // verifyClient 是联合类型（Sync|Async）——上下文推断失效，参数显式标注（结构兼容 IncomingMessage 的超集面）
+      verifyClient: (info: { origin: string; secure: boolean; req: { url?: string } }): boolean => {
+        if (opts.token === undefined) return true;
+        const u = new URL(info.req.url ?? "", "http://localhost");
+        return u.searchParams.get("access_token") === opts.token;
+      },
+    });
+    wss.on("error", reject);
+    wss.on("connection", (ws) => {
+      conns.push(ws);
+      ws.on("message", (data) => {
+        const msg = JSON.parse(String(data)) as { action: string; params: Record<string, unknown>; echo: unknown };
+        received.push(msg);
+        let resultData: unknown = null;
+        if (msg.action === "get_login_info") {
+          resultData = { user_id: Number(opts.selfId), nickname: "fake-bot" };
+        } else if (msg.action === "send_group_msg" || msg.action === "send_private_msg") {
+          resultData = { message_id: 9001 };
+        }
+        ws.send(JSON.stringify({ status: "ok", retcode: 0, data: resultData, echo: msg.echo }));
+      });
+    });
+    wss.on("listening", () => {
+      const port = (wss.address() as AddressInfo).port;
+      resolve({
+        url: `ws://127.0.0.1:${port}`,
+        push(ev) {
+          const text = JSON.stringify(ev);
+          for (const c of conns) if (c.readyState === WebSocket.OPEN) c.send(text);
+        },
+        actions() {
+          return received;
+        },
+        connectionCount() {
+          return conns.length;
+        },
+        close() {
+          return new Promise((res) => {
+            for (const c of conns) c.terminate();
+            wss.close(() => res());
+          });
+        },
+      });
+    });
+  });
+}
+
+/** 实例台架：走插件工厂公开面（plugin.create）——与宿主装配同构 */
+function makeInstance(fx: TestHostHandle, url: string, token = ""): ConnectorInstance {
+  return createOnebotConnector().create(fx.host, {
+    botId: BOT,
+    platform: "onebot",
+    credential: { appid: SELF, ws_url: url, ws_token: token },
+  });
+}
+
+/** 真实形态群消息事件（harness 样本 + ingest 用例共用） */
+function groupTextEvent(text: string): object {
+  return {
+    time: 1700000000,
+    self_id: Number(SELF),
+    post_type: "message",
+    message_type: "group",
+    sub_type: "normal",
+    message_id: 1001,
+    user_id: 42,
+    group_id: 987654,
+    message: [{ type: "text", data: { text } }],
+    raw_message: text,
+    sender: { user_id: 42, nickname: "Venti", card: "温迪", role: "member" },
+  };
+}
+
+// —— conformance harness（进场闸门） ——
+
+test("conformance harness：声明面/生命周期/网络原语/normalize 形状全过", async () => {
+  const plugin = createOnebotConnector();
+  // 生命周期适配（wx 包先例）：实例 start() 按宿主纪律阻塞到停服，而 harness 的
+  // `await start()` 需要「就绪即返回」——包一层：首轮状态上报（ready/disconnected
+  // 皆可——空环境连不上是合法启动态）后返回，连接循环继续后台跑直到 stop()
+  const adapted: ConnectorPlugin = {
+    ...plugin,
+    create: (host, creds) => {
+      const statuses: ConnectorStatus[] = [];
+      const wrapped: PluginContext = {
+        ...host,
+        reportStatus: (s) => {
+          statuses.push(s);
+          host.reportStatus(s);
+        },
+      };
+      const real = plugin.create(wrapped, creds);
+      return {
+        net: real.net,
+        stop: () => real.stop(),
+        start: async () => {
+          void real.start().catch(() => undefined);
+          await waitFor(() => statuses.length >= 1, "first status reported");
+        },
+      };
+    },
+  };
+  const report = await runConformance(adapted, {
+    // lifecycle 用的 creds 指向不可达端口（立即 ECONNREFUSED → disconnected 上报；
+    // 不用空凭证——new WebSocket("") 行为实现相关，避免依赖）
+    creds: {
+      botId: "bot-conformance",
+      platform: "onebot",
+      credential: { appid: SELF, ws_url: "ws://127.0.0.1:9", ws_token: "" },
+    },
+    normalizeSample: { platform: "onebot", event: groupTextEvent("hi") },
+  });
+  assert.equal(
+    report.passed,
+    true,
+    `harness 未通过：${JSON.stringify(report.checks)}`,
+  );
+});
+
+// —— verifyCredential 分档 ——
+
+test("verifyCredential：形制错（appid / ws_url）", async () => {
+  const plugin = createOnebotConnector();
+  await assert.rejects(
+    plugin.hooks!.verifyCredential!({ appid: "abc", ws_url: "ws://127.0.0.1:1" }),
+    /机器人 QQ 号/,
+  );
+  await assert.rejects(
+    plugin.hooks!.verifyCredential!({ appid: SELF, ws_url: "http://127.0.0.1:1" }),
+    /正向 WebSocket/,
+  );
+  await assert.rejects(
+    plugin.hooks!.verifyCredential!({ appid: SELF, ws_url: "" }),
+    /凭证不完整/,
+  );
+});
+
+test("verifyCredential：假件核对通过（号一致）", async () => {
+  const fake = await startFakeBot({ selfId: SELF });
+  try {
+    const plugin = createOnebotConnector();
+    await plugin.hooks!.verifyCredential!({ appid: SELF, ws_url: fake.url });
+    assert.ok(true);
+  } finally {
+    await fake.close();
+  }
+});
+
+test("verifyCredential：token 被拒（握手 401 → 可操作文案）", async () => {
+  const fake = await startFakeBot({ selfId: SELF, token: "sekret" });
+  try {
+    const plugin = createOnebotConnector();
+    await assert.rejects(
+      plugin.hooks!.verifyCredential!({ appid: SELF, ws_url: fake.url }),
+      /令牌/,
+    );
+  } finally {
+    await fake.close();
+  }
+});
+
+test("verifyCredential：号不符（登录号 ≠ 注册号 → 拒绝）", async () => {
+  const fake = await startFakeBot({ selfId: "111111111" });
+  try {
+    const plugin = createOnebotConnector();
+    await assert.rejects(
+      plugin.hooks!.verifyCredential!({ appid: SELF, ws_url: fake.url }),
+      /机器人号不一致/,
+    );
+  } finally {
+    await fake.close();
+  }
+});
+
+// —— 实例生命周期 + 事件上行 ——
+
+test("实例：连接核对通过 → ready → 事件 ingest → stop 安静退出", async () => {
+  const fx = createTestHost();
+  const fake = await startFakeBot({ selfId: SELF });
+  const inst = makeInstance(fx, fake.url);
+  const start = inst.start();
+  try {
+    await waitFor(() => fx.statuses.some((s) => s.state === "ready"), "ready");
+    assert.equal(fake.connectionCount() >= 1, true);
+    fake.push(groupTextEvent("早"));
+    await waitFor(() => fx.ingested.length >= 1, "ingested");
+    const envelope = fx.ingested[0]!.payload as { platform: string; event: { post_type: string } };
+    assert.equal(envelope.platform, "onebot");
+    assert.equal(envelope.event.post_type, "message");
+    // 心跳不入 ingest
+    fake.push({ self_id: Number(SELF), post_type: "meta_event", meta_event_type: "heartbeat", interval: 5 });
+    await sleep(60);
+    assert.equal(fx.ingested.length, 1);
+  } finally {
+    inst.stop();
+    await Promise.race([
+      start,
+      sleep(2000).then(() => {
+        throw new Error("stop 未即时返回");
+      }),
+    ]);
+    await fake.close();
+  }
+});
+
+test("实例：服务端登录号与注册号不符 → fatal 且不再重连", async () => {
+  const fx = createTestHost();
+  const fake = await startFakeBot({ selfId: "111111111" });
+  const inst = makeInstance(fx, fake.url);
+  const start = inst.start();
+  try {
+    await waitFor(() => fx.statuses.some((s) => s.state === "fatal"), "fatal");
+    await Promise.race([start, sleep(1000).then(() => undefined)]);
+    assert.equal(fake.connectionCount(), 1); // 核对失败断开后不重连
+  } finally {
+    inst.stop();
+    await fake.close();
+  }
+});
+
+test("实例：断线 → disconnected 上报", async () => {
+  const fx = createTestHost();
+  const fake = await startFakeBot({ selfId: SELF });
+  const inst = makeInstance(fx, fake.url);
+  const start = inst.start();
+  try {
+    await waitFor(() => fx.statuses.some((s) => s.state === "ready"), "ready");
+    await fake.close();
+    await waitFor(() => fx.statuses.some((s) => s.state === "disconnected"), "disconnected");
+  } finally {
+    inst.stop();
+    await Promise.race([start, sleep(2000).then(() => undefined)]);
+  }
+});
+
+// —— 发送原语 ——
+
+async function readyInstance(fake: { url: string }): Promise<{ fx: TestHostHandle; inst: ConnectorInstance; stop(): Promise<void> }> {
+  const fx = createTestHost();
+  const inst = makeInstance(fx, fake.url);
+  const start = inst.start();
+  await waitFor(() => fx.statuses.some((s) => s.state === "ready"), "ready");
+  return {
+    fx,
+    inst,
+    async stop() {
+      inst.stop();
+      await Promise.race([start, sleep(2000).then(() => undefined)]);
+    },
+  };
+}
+
+test("proactive：send_group_msg 段形状（AT 标签 → at 段 + 文本）", async () => {
+  const fake = await startFakeBot({ selfId: SELF });
+  const h = await readyInstance(fake);
+  try {
+    const receipt = await h.inst.net.proactive!({
+      botId: BOT,
+      target: "987654",
+      scope: "group",
+      content: '叫 <qqbot-at-user id="42"/> 集合',
+    });
+    assert.equal(receipt.providerMsgId, "9001");
+    const call = fake.actions().find((a) => a.action === "send_group_msg");
+    assert.ok(call !== undefined);
+    assert.equal(call.params["group_id"], 987654);
+    const segs = call.params["message"] as ObOutSegment[];
+    assert.deepEqual(segs, [
+      { type: "text", data: { text: "叫 " } },
+      { type: "at", data: { qq: "42" } },
+      { type: "text", data: { text: " 集合" } },
+    ]);
+  } finally {
+    await h.stop();
+    await fake.close();
+  }
+});
+
+test("私聊 → send_private_msg（user_id）", async () => {
+  const fake = await startFakeBot({ selfId: SELF });
+  const h = await readyInstance(fake);
+  try {
+    await h.inst.net.proactive!({
+      botId: BOT,
+      target: "42",
+      scope: "chat",
+      content: "hi",
+    });
+    const call = fake.actions().find((a) => a.action === "send_private_msg");
+    assert.ok(call !== undefined);
+    assert.equal(call.params["user_id"], 42);
+  } finally {
+    await h.stop();
+    await fake.close();
+  }
+});
+
+test("uploadMedia → 媒体段（base64://）→ 句柄单次使用", async () => {
+  const fake = await startFakeBot({ selfId: SELF });
+  const h = await readyInstance(fake);
+  try {
+    const { handle } = await h.inst.net.uploadMedia!({
+      botId: BOT,
+      target: "987654",
+      scope: "group",
+      kind: "image",
+      source: { kind: "b64", data: Buffer.from("png-bytes").toString("base64") },
+    });
+    await h.inst.net.proactive!({
+      botId: BOT,
+      target: "987654",
+      scope: "group",
+      content: "图",
+      media: { kind: "image", handle },
+    });
+    const call = fake.actions().find((a) => a.action === "send_group_msg");
+    const segs = call!.params["message"] as ObOutSegment[];
+    assert.deepEqual(segs, [
+      { type: "text", data: { text: "图" } },
+      { type: "image", data: { file: `base64://${Buffer.from("png-bytes").toString("base64")}` } },
+    ]);
+    // 句柄单次使用：同 handle 再发 → 拒
+    await assert.rejects(
+      h.inst.net.proactive!({
+        botId: BOT,
+        target: "987654",
+        scope: "group",
+        content: "",
+        media: { kind: "image", handle },
+      }),
+      /句柄/,
+    );
+  } finally {
+    await h.stop();
+    await fake.close();
+  }
+});
+
+test("recall：delete_msg 动作 + message_id", async () => {
+  const fake = await startFakeBot({ selfId: SELF });
+  const h = await readyInstance(fake);
+  try {
+    await h.inst.net.recall!({
+      botId: BOT,
+      target: "987654",
+      scope: "group",
+      providerMsgId: "9001",
+    });
+    const call = fake.actions().find((a) => a.action === "delete_msg");
+    assert.ok(call !== undefined);
+    assert.deepEqual(call.params, { message_id: 9001 });
+  } finally {
+    await h.stop();
+    await fake.close();
+  }
+});
+
+test("断连后发送：可操作错误（连接未就绪）", async () => {
+  const fake = await startFakeBot({ selfId: SELF });
+  const h = await readyInstance(fake);
+  try {
+    await fake.close();
+    await waitFor(
+      () => h.fx.statuses.some((s) => s.state === "disconnected"),
+      "disconnected",
+    );
+    await assert.rejects(
+      h.inst.net.proactive!({ botId: BOT, target: "987654", scope: "group", content: "x" }),
+      /连接/,
+    );
+  } finally {
+    await h.stop();
+  }
+});
