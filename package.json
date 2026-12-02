@@ -1,0 +1,31 @@
+{
+  "name": "@qsense/connector-onebot",
+  "version": "0.2.0",
+  "description": "QSense OneBot v11 连接器：通用 OneBot v11 标准接口的正向 WebSocket 客户端（动作与事件同连接、echo 关联），平台无关，纯 WS",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "tsx --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@qsense/connector-sdk": "^2.5.0",
+    "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "@qsense/connector-testkit": "^0.1.0",
+    "@types/node": "^26.6.5",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "license": "MIT"
+}
