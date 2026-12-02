@@ -1,9 +1,10 @@
 // 出站组装：core 发送 wire（content / quoteMsgId / media）→ OneBot 消息段数组。
 //
-// AT 语义：core sender 的出站翻译产物是 `<qqbot-at-user id="…"/>` /
-// `<qqbot-at-everyone/>`（QQ 官方出站格式，AGENTS.md 硬约束 #4）——本连接器
-// 把该形态解析回 OneBot 的 at 段（{"type":"at","data":{"qq":…}}），文本余部
-// 保持原样。未被翻译的 `<@…>`（陌生 id）原样保留为纯文本，与 QQ 行为一致。
+// AT 语义：core sender 的出站翻译产物是 SDK 平台中立标记 `<qs-at id="…"/>` /
+// `<qs-at-everyone/>`（connector-sdk/src/at.ts；解耦于 2026-12-02，此前 core 直接
+// 产 QQ 官方标签、本包被迫反解析别家线格式）——本连接器把中立标记解析回 OneBot
+// 的 at 段（{"type":"at","data":{"qq":…}}），文本余部保持原样。未被翻译的
+// `<@…>`（陌生 id）原样保留为纯文本。
 //
 // 混排：OneBot v11 支持一条消息 text+at+image 等段混排（与 QQ 官方「一媒体」
 // 约束不同）——media 与配文同条发送；实现不支持时再拆条（README 待真机清单）。
@@ -11,12 +12,12 @@
 // （字节经 uploadMedia 物化，不落盘不落模型上下文）。
 
 import type { MediaKind, MediaWire } from "@qsense/connector-sdk";
+import { QS_AT_TAG_RE } from "@qsense/connector-sdk";
 import type { ObOutSegment } from "../protocol/wire";
 import { obIdParam } from "../protocol/wire";
 import { tt } from "../texts";
 
-/** core 出站 AT 标签（sender/index.ts #translateLegacyAt 产物形态） */
-const AT_TAG_RE = /<qqbot-at-user id="([^"]+)"\/>|<qqbot-at-everyone\/>/g;
+const AT_TAG_RE = QS_AT_TAG_RE;
 
 /** 发送物化区条目：uploadMedia 签发 handle → 已物化字节（单次使用，TTL 15 分钟） */
 export interface ObMaterial {

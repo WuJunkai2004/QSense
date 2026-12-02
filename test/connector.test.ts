@@ -313,7 +313,7 @@ test("proactive：send_group_msg 段形状（AT 标签 → at 段 + 文本）", 
       botId: BOT,
       target: "987654",
       scope: "group",
-      content: '叫 <qqbot-at-user id="42"/> 集合',
+      content: '叫 <qs-at id="42"/> 集合',
     });
     assert.equal(receipt.providerMsgId, "9001");
     const call = fake.actions().find((a) => a.action === "send_group_msg");

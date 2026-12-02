@@ -64,7 +64,7 @@ export function createOnebotConnector(
 
   return {
     id: "onebot",
-    sdkRange: "^2.0.0",
+    sdkRange: "^2.6.0",
     title: "OneBot v11",
     caps: {
       scopes: ["group", "c2c"],

@@ -1,5 +1,5 @@
 // 出站组装单测：core wire（content/quote/media）→ OneBot 段数组；
-// AT 标签解析（<qqbot-at-user>/<qqbot-at-everyone>）、混排、空校验。
+// AT 标记解析（SDK 中立词表 <qs-at>/<qs-at-everyone>）、混排、空校验。
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,8 +11,8 @@ test("纯文本 → 单 text 段", () => {
   ]);
 });
 
-test("AT 标签 → text/at 交替段（core 出站翻译产物形态）", () => {
-  const segs = buildOutSegments('叫 <qqbot-at-user id="42"/> 来开会');
+test("AT 标记 → text/at 交替段（core 出站翻译产物=SDK 中立词表）", () => {
+  const segs = buildOutSegments('叫 <qs-at id="42"/> 来开会');
   assert.deepEqual(segs, [
     { type: "text", data: { text: "叫 " } },
     { type: "at", data: { qq: "42" } },
@@ -20,12 +20,15 @@ test("AT 标签 → text/at 交替段（core 出站翻译产物形态）", () =>
   ]);
 });
 
-test("@everyone 标签 → at all 段", () => {
-  const segs = buildOutSegments("<qqbot-at-everyone/>集合");
+test("@everyone 标记 → at all 段；QQ 官方标签不再识别（词汇归各平台插件）", () => {
+  const segs = buildOutSegments("<qs-at-everyone/>集合");
   assert.deepEqual(segs, [
     { type: "at", data: { qq: "all" } },
     { type: "text", data: { text: "集合" } },
   ]);
+  // 官方 `<qqbot-at-user>` 是别家线格式，解耦后不解析——按纯文本保留
+  const legacy = buildOutSegments('叫 <qqbot-at-user id="42"/> 来');
+  assert.deepEqual(legacy, [{ type: "text", data: { text: "叫 <qqbot-at-user id=\"42\"/> 来" } }]);
 });
 
 test("quote → 首段 reply（数字串转 Number）", () => {
@@ -60,6 +63,6 @@ test("content 全空 + 无媒体 → 拒绝（可操作错误）", () => {
 });
 
 test("纯 at 段（无文本）合法；纯 quote 无实质段拒绝", () => {
-  const atOnly = buildOutSegments('<qqbot-at-user id="42"/>');
+  const atOnly = buildOutSegments('<qs-at id="42"/>');
   assert.deepEqual(atOnly, [{ type: "at", data: { qq: "42" } }]);
 });
