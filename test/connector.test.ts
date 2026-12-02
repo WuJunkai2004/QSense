@@ -221,6 +221,17 @@ test("net.proactive 文本：sendMessage 形状 + 引用映射 reply_parameters"
     message_id: 77,
     allow_sending_without_reply: false,
   });
+  // AT 标记还原：core 中立翻译产物 `<qs-at>` 在 TG 无渲染语义 → 还原 `<@id>` 字面
+  await inst.net.proactive!({
+    botId: BOT,
+    target: "-100999",
+    scope: "group",
+    content: '叫 <qs-at id="42"/> 和 <qs-at-everyone/>',
+  });
+  assert.equal(
+    jsonBody(kit.requests.filter((r) => r.url === botUrl("sendMessage"))[2]!)["text"],
+    "叫 <@42> 和 <@everyone>",
+  );
 });
 
 test("net 媒体：uploadMedia 物化 → sendPhoto multipart → 句柄单次使用；voice 走 sendVoice", async () => {

@@ -25,7 +25,7 @@ import type {
   ReplyWire,
   UploadMediaWire,
 } from "@qsense/connector-sdk";
-import { parseJsonWith } from "@qsense/connector-sdk";
+import { parseJsonWith, restoreNeutralAt } from "@qsense/connector-sdk";
 import { z } from "zod";
 import {
   describeSendFailure,
@@ -113,7 +113,9 @@ export function createTelegramInstance(
     wire: ProactiveWire,
     forceReplyTo?: number,
   ): Promise<{ providerMsgId: string }> {
-    const content = wire.content ?? "";
+    // AT 标记还原：core 翻译产物是 SDK 中立标记 `<qs-at>`，TG 无 AT 渲染语义，
+    // 还原入站形态 `<@id>` 字面（不做 AT 渲染）
+    const content = restoreNeutralAt(wire.content ?? "");
     const replyParams = (() => {
       const ids = [forceReplyTo, msgIdNum(wire.quoteMsgId)];
       const id = ids.find((v) => v !== undefined);

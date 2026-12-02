@@ -70,7 +70,7 @@ export function createTelegramConnector(
 
   return {
     id: "telegram",
-    sdkRange: "^2.0.0",
+    sdkRange: "^2.6.0",
     title: "Telegram Bot",
     caps: {
       scopes: ["group", "c2c"],
