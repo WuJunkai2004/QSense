@@ -15,7 +15,7 @@ import type { NetKit } from "./net";
 /** SDK 契约版本：宿主加载插件时用 satisfiesRange(SDK_VERSION, plugin.sdkRange) 校验。
  * 破坏性签名变化必须提升版本，并由三方锁版机制（sdkRange、加载校验、config.toml
  * range）保证宿主与插件兼容。 */
-export const SDK_VERSION = "2.5.0";
+export const SDK_VERSION = "2.6.0";
 
 // ---------------------------------------------------------------------------
 // 基座工具保留名（12）：插件工具不得与之重名（加载即硬失败）。quota 等平台

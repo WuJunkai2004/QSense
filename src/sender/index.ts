@@ -11,6 +11,7 @@
 // （发送总开关且目标群在该 bot 白名单），否则硬拒绝，一个包都不发。
 
 import { createHash } from "node:crypto";
+import { QS_AT_USER, QS_AT_DETECT_RE } from "@qsense/connector-sdk";
 import type {
   ConnectorNet,
   MediaWire,
@@ -544,20 +545,22 @@ export class Sender {
   //   A. 被动 + 绑定（引用可有可无，引用目标=绑定目标）——WebUI quote=true 同款
   //   B. 主动 + 引用块（目标任意时效）——2026-10-26 真机验证受理
 
-  /** 官方出站 AT 新格式直写检测（文档「消息交互→文本交互」）：
-   * `<qqbot-at-user id="…"/>` / `<qqbot-at-everyone/>` 仅 markdown 消息渲染 */
-  static #OUTBOUND_AT_RE = /<qqbot-at-(?:user|everyone)\b/;
+  /** 平台中立出站 AT 标记直写检测（SDK 词表 `<qs-at>`；渲染语义由各平台连接器决定）：
+   *  agent 直写中立标记（或经下方翻译产生）即视为含可渲染 AT 意图 */
+  static #OUTBOUND_AT_RE = QS_AT_DETECT_RE;
 
   /** 入站 `<@openid>` AT 表示候选；agent 照抄该形态即表达自然意图。
    * everyone 不在翻译范围：新格式 @everyone 需管理员身份+每群每日 1 次，自动升级风险大。 */
   static #LEGACY_AT_RE = /<@([A-Za-z0-9]+)>/g;
 
   /**
-   * 出站 AT 翻译（群聊限定）：`<@成员id>` → `<qqbot-at-user id="全量 openid"/>`。
+   * 出站 AT 翻译（群聊限定）：`<@成员id>` → 平台中立标记 `<qs-at id="全量 id"/>`
+   * （SDK 词表，packages/connector-sdk/src/at.ts）。core 不持有任何平台线格式——
+   * 标记由各连接器插件转译：QQ→官方 `<qqbot-at-user>`、OneBot→at 段、TG/WX→还原字面。
    * 候选先精确命中该群成员名册（members 关系事实，消息流自建）；未命中再按「唯一
    * 前缀缩写」在名册内反解（工具输出给模型的是全体已知 id 的统一偶数前缀缩写）。
    * 歧义或陌生 id 一律原样保留——宁可发纯文本也不误升级 markdown / 误指他人。
-   * 有替换（或显式直写新格式标签）才升级 markdown，纯文本通道 AT 不渲染。
+   * 有替换（或显式直写中立标记）才升级 markdown，纯文本通道 AT 不渲染。
    */
   #translateLegacyAt(botId: string, groupOpenid: string, text: string): string {
     if (!text.includes("<@")) return text; // 快速预检：无候选零查询
@@ -573,7 +576,7 @@ export class Sender {
     for (const cand of candidates) {
       const id = this.#resolveMemberId(botId, cand, members);
       if (id === undefined) continue;
-      out = out.replaceAll(`<@${cand}>`, `<qqbot-at-user id="${id}"/>`);
+      out = out.replaceAll(`<@${cand}>`, `<${QS_AT_USER} id="${id}"/>`);
       hit = true;
     }
     return hit ? out : text;
