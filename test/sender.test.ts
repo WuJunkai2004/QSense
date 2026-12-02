@@ -878,6 +878,16 @@ test("M4-14c sendRecord 编排：作者反解/quote 展开/图片上传/账本/�
       ],
       rawJson: "{}",
     });
+    // 自发补记行（出站中立标记进库的形态——quote 快照须还原为 <@id>）
+    fx.repo.saveOutgoing({
+      botId: BOT,
+      scope: "group",
+      scopeId: GROUP,
+      msgId: "M_SELF_AT",
+      content: "再次 AT 验证：<qs-at id=\"U1\"/> 收到请回复。",
+      ts: Date.now() - 10_000,
+      authorName: "t",
+    });
 
     const records: RecordWire[] = [];
     const uploads: UploadMediaWire[] = [];
@@ -913,6 +923,7 @@ test("M4-14c sendRecord 编排：作者反解/quote 展开/图片上传/账本/�
       { kind: "custom", authorId: "U1", authorName: "", text: "第一条" }, // 缩写/精确直通 + 昵称兜底
       { kind: "quote", msgId: "M_PIC" }, // 展开：作者/正文/首图上传
       { kind: "custom", authorId: BOT, authorName: "", text: "bot 说" }, // bot 自身直通 + 备注名兜底
+      { kind: "quote", msgId: "M_SELF_AT" }, // 自发补记（出站中立标记）→ 快照行还原 <@id>
     ]);
     assert.equal(r.providerMsgId, "REC_1");
 
@@ -923,6 +934,7 @@ test("M4-14c sendRecord 编排：作者反解/quote 展开/图片上传/账本/�
       { authorId: "U1", authorName: "小明", text: "第一条" },
       { authorId: "U2", authorName: "阿花", text: "看这张图", imageHandle: "H_1" },
       { authorId: BOT, authorName: "t", text: "bot 说" },
+      { authorId: "", authorName: "t", text: "再次 AT 验证：<@U1> 收到请回复。" },
     ]);
     assert.equal(uploads.length, 1);
     assert.equal(uploads[0]!.kind, "image");
@@ -936,8 +948,8 @@ test("M4-14c sendRecord 编排：作者反解/quote 展开/图片上传/账本/�
     // 补记：messages 行 + records 拍平 3 行
     const row = fx.repo.getMessageByMsgId(BOT, "group", GROUP, "REC_1");
     assert.ok(row !== null);
-    assert.equal(row.records_count, 3);
-    assert.equal(row.content, "[聊天记录·3条]");
+    assert.equal(row.records_count, 4);
+    assert.equal(row.content, "[聊天记录·4条]");
     const recs = fx.db
       .prepare(
         "SELECT ord, author_openid, author_name, text FROM message_records WHERE msg_id = 'REC_1' ORDER BY ord",
@@ -949,6 +961,7 @@ test("M4-14c sendRecord 编排：作者反解/quote 展开/图片上传/账本/�
         [0, "U1", "小明", "第一条"],
         [1, "U2", "阿花", "看这张图 [图片]"],
         [2, BOT, "t", "bot 说"],
+        [3, "", "t", "再次 AT 验证：<@U1> 收到请回复。"],
       ],
     );
   } finally {

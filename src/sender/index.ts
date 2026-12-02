@@ -12,7 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { QS_AT_USER, QS_AT_DETECT_RE, AttachmentSchema, parseJsonWith } from "@qsense/connector-sdk";
+import { QS_AT_USER, QS_AT_DETECT_RE, restoreNeutralAt, AttachmentSchema, parseJsonWith } from "@qsense/connector-sdk";
 import type {
   ConnectorNet,
   MediaWire,
@@ -1033,6 +1033,8 @@ export class Sender {
 
   /** quote 节点展开：被引消息的缓存快照（作者/正文/首图）。附件首图（image kind）
    *  作为 image 源（签名链即时有效；data: 内联同样可传）。查不到 → 可操作错误。
+   *  正文过 restoreNeutralAt：自发补记行存的是出站中立标记 <qs-at>（内部协议词汇，
+   *  真机踩过——字面漏进聊天记录卡片），还原 <@id> 可读形态；普通入站消息零影响。
    *  产物是待上传中间形态（imageSource 未转句柄；quote 概念不出 core）。 */
   #expandQuoteNode(
     botId: string,
@@ -1049,7 +1051,7 @@ export class Sender {
     return {
       authorId,
       authorName: row.author_name ?? authorId,
-      text: row.text ?? "",
+      text: restoreNeutralAt(row.text ?? ""),
       ...(image !== undefined ? { imageSource: image } : {}),
     };
   }
