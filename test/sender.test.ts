@@ -983,12 +983,12 @@ test("M4-14d sendRecord 拒绝路径：未知会话/caps 未声明/白名单外/
       sendRecord: true,
     };
 
-    // 未知会话（无 sessions 登记且无缓存证据）
+    // 未知会话（target 无法反解：不在已知 id 集合——无收发记录即无此会话）
     await assert.rejects(
       mkSender(capsRecord).sendRecord(BOT, "NOPE_GROUP", [
         { kind: "custom", authorId: "U1", authorName: "a", text: "x" },
       ]),
-      /无法确定群聊\/私聊侧别/,
+      /无法反解为唯一已知 id/,
     );
     // caps.sendRecord 未声明 → 硬拒（原语不触达）
     await assert.rejects(
@@ -1020,7 +1020,7 @@ test("M4-14d sendRecord 拒绝路径：未知会话/caps 未声明/白名单外/
       mkSender(capsRecord).sendRecord(BOT, GROUP, [
         { kind: "custom", authorId: "GHOST", authorName: "a", text: "x" },
       ]),
-      /无法反解为唯一成员/,
+      /无法反解为唯一已知 id/,
     );
   } finally {
     fx.close();

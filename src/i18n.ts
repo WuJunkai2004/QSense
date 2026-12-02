@@ -50,7 +50,7 @@ const zh = {
   record_unknown_session:
     "会话 {id} 不在缓存中（无收发记录），无法确定群聊/私聊侧别。请先通过 list_all/list_new 确认会话 id。",
   record_author_unresolved:
-    "记录节点作者 id「{author}」无法反解为唯一成员：缩写需在已知 id 内唯一命中（歧义或陌生 id 均拒绝）。请用 get_info 的群友名册或消息 mentions 返回的 id。",
+    "id「{author}」无法反解为唯一已知 id：缩写需在全体已知 id（成员/会话）内唯一命中，歧义或陌生 id 均拒绝。请用工具输出（消息 mentions / get_info 名册 / conversations）返回的 id。",
   record_author_missing:
     "自定义记录节点缺少 author 或 text 字段（quote_msg_id 与 author/text 二选一）。",
   record_node_invalid:
@@ -134,7 +134,7 @@ const en: Translation = {
   record_unknown_session:
     "Session {id} is not in cache (no message history); cannot determine group/direct side. Check the session id via list_all/list_new first.",
   record_author_unresolved:
-    "Record node author id \"{author}\" cannot be resolved to a unique member: abbreviations must hit exactly one known id (ambiguous or unknown ids are rejected). Use the member roster from get_info or ids returned in message mentions.",
+    "Id \"{author}\" cannot be resolved to a unique known id: abbreviations must hit exactly one known id (member/session); ambiguous or unknown ids are rejected. Use ids returned by tool output (message mentions / get_info roster / conversations).",
   record_author_missing:
     "Custom record node is missing author or text (either quote_msg_id or author/text).",
   record_node_invalid: "Invalid record node: {reason}",

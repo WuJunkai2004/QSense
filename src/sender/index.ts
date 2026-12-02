@@ -940,11 +940,13 @@ export class Sender {
     targetId: string,
     nodes: RecordNode[],
   ): Promise<{ providerMsgId: string }> {
-    const kind = this.deps.repo.detectSessionKind(botId, targetId);
+    // target 缩写/全量双形态（扩展工具不经基座 resolveKnownId——反解在编排内闭环）
+    const target = this.#resolveRecordAuthor(botId, targetId);
+    const kind = this.deps.repo.detectSessionKind(botId, target);
     if (kind === null) {
-      throw new Error(t("record_unknown_session", { id: targetId }));
+      throw new Error(t("record_unknown_session", { id: target }));
     }
-    this.gate(botId, kind, targetId);
+    this.gate(botId, kind, target);
     if (this.deps.capsFor?.(botId)?.sendRecord !== true) {
       throw new Error(t("record_unsupported"));
     }
@@ -957,7 +959,7 @@ export class Sender {
         imageSource?: string;
       };
       if (n.kind === "quote") {
-        pending = this.#expandQuoteNode(botId, kind, targetId, n.msgId);
+        pending = this.#expandQuoteNode(botId, kind, target, n.msgId);
       } else {
         const authorId = this.#resolveRecordAuthor(botId, n.authorId);
         const authorName =
@@ -972,7 +974,7 @@ export class Sender {
         imageHandle = (
           await this.transport(botId).uploadMedia({
             botId,
-            target: targetId,
+            target,
             scope: kind,
             kind: "image",
             source: this.#recordImageSource(pending.imageSource),
@@ -989,23 +991,23 @@ export class Sender {
     }
     const reservation = this.deps.repo.insertSend({
       bot_id: botId,
-      target_openid: targetId,
+      target_openid: target,
       kind: "proactive",
       reply_msg_id: null,
       msg_seq: null,
-      payload_hash: sha256(`record\0${targetId}\0${JSON.stringify(nodes)}`),
+      payload_hash: sha256(`record\0${target}\0${JSON.stringify(nodes)}`),
       status: "reserved",
     });
     try {
       const receipt = await this.transport(botId).sendRecord({
         botId,
-        target: targetId,
+        target,
         scope: kind,
         nodes: wireNodes,
       });
       this.deps.repo.updateSendStatus(reservation, "sent");
-      this.#recordOutgoingRecord(botId, kind, targetId, receipt.providerMsgId, wireNodes);
-      this.log.info("record sent", { kind, target: targetId, provider: receipt.providerMsgId });
+      this.#recordOutgoingRecord(botId, kind, target, receipt.providerMsgId, wireNodes);
+      this.log.info("record sent", { kind, target, provider: receipt.providerMsgId });
       return { providerMsgId: receipt.providerMsgId };
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
