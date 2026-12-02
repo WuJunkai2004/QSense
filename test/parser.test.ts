@@ -81,7 +81,7 @@ test("群消息 @他人：atMe=false，@all 渲染 <@everyone> 不进 mentions",
   assert.equal(m.text, "<@10001> <@everyone>");
 });
 
-test("群消息附件：image/record/video/file → ![附件n] 占位 + url/filename", () => {
+test("群消息附件：image/record/video/file → ![附件n] 占位 + url/filename + 图片 content_type", () => {
   const r = normalizeOnebotInbound(
     BOT,
     payload(groupMessage({}, [
@@ -99,9 +99,29 @@ test("群消息附件：image/record/video/file → ![附件n] 占位 + url/file
   );
   assert.equal(m.attachments[0]!.url, "https://x/a.jpg");
   assert.equal(m.attachments[0]!.filename, "a.image");
+  // 图片 content_type 从扩展名推断（get_media 的 image/* 判定依据）；.image 非常规扩展 → JPEG 兜底
+  assert.equal(m.attachments[0]!.content_type, "image/jpeg");
   assert.equal(m.attachments[2]!.size, 1024); // 字符串形态数字
   assert.equal(m.content, "![附件1]\n![附件2]\n![附件3] 看");
   assert.equal(m.text, "看");
+});
+
+test("图片 content_type：扩展名分派（png/gif/webp/bmp/jpeg 兜底）", () => {
+  const r = normalizeOnebotInbound(
+    BOT,
+    payload(groupMessage({}, [
+      { type: "image", data: { file: "x.png" } },
+      { type: "image", data: { file: "y.gif" } },
+      { type: "image", data: { file: "z.webp" } },
+      { type: "image", data: { file: "E656756D64ECE3E7285A3EB301D79E2B.jpg" } },
+      { type: "image", data: { file: "noname" } },
+    ])),
+  );
+  const m = r!.messages[0]!;
+  assert.deepEqual(
+    m.attachments.map((a) => a.content_type),
+    ["image/png", "image/gif", "image/webp", "image/jpeg", "image/jpeg"],
+  );
 });
 
 test("引用：reply 段 → quote 锚点（正文留懒补）+ 后续文本正常", () => {

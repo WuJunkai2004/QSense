@@ -48,6 +48,16 @@ const MediaDataSchema = z.looseObject({
 const ReplyDataSchema = z.looseObject({ id: z.union([z.string(), z.number()]) });
 const ForwardDataSchema = z.looseObject({ id: z.union([z.string(), z.number()]) });
 
+/** 图片 mime：文件名扩展名推断（get_media 依赖 image/* 前缀）；未知扩展 JPEG 兜底 */
+function imageMimeOf(name: string): string {
+  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
+  if (ext === "png") return "image/png";
+  if (ext === "gif") return "image/gif";
+  if (ext === "webp") return "image/webp";
+  if (ext === "bmp") return "image/bmp";
+  return "image/jpeg";
+}
+
 /** 段遍历累积器 */
 interface SegmentScan {
   /** 纯文本（text 段 + at 的 AT 表示；FTS 检索源） */
@@ -99,11 +109,14 @@ function scanSegments(segments: ObSegment[], selfId: string): SegmentScan {
           seg.type === "image" ? "image" : seg.type === "record" ? "voice" : seg.type === "video" ? "video" : "file";
         const name = d.data.name ?? d.data.file;
         const size = d.data.file_size;
+        // 图片必填 content_type（get_media 按 image/* 前缀判定）——OneBot 段不带 mime，
+        // 从文件名扩展名推断、JPEG 兜底（QQ 图片生态主流；telegram 先例同款必填）
         acc.attachments.push({
           kind,
           url: d.data.url ?? "",
           ...(name !== "" ? { filename: name } : {}),
           ...(size !== undefined && /^\d+$/.test(String(size)) ? { size: Number(size) } : {}),
+          ...(kind === "image" ? { content_type: imageMimeOf(name) } : {}),
         });
         break;
       }
