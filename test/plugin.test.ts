@@ -64,7 +64,7 @@ const QuotaOut = z.object({
   }),
 });
 
-test("quota 工具：当日已发按北京时间自然日查询（与记账键同口径，不读 UTC 日期键）", async () => {
+test("quota 工具：当日已发按北京时间自然日查询（与记账键同口径，不读 UTC 日期键）；输出为英文事实陈述与紧凑 JSON", async () => {
   const h = createTestHost();
   // 钉在 UTC 20:00（= 北京次日 04:00）：UTC 日期 ≠ 北京日期——按 UTC 日期查会读到「昨天」的合计
   const realNow = Date.now;
@@ -87,6 +87,10 @@ test("quota 工具：当日已发按北京时间自然日查询（与记账键�
     const payload = QuotaOut.parse(JSON.parse(out.content[0]!.text));
     assert.equal(payload.proactive_sent_today, 3, "读北京日期键的合计");
     assert.deepEqual(payload.buckets.today_by_group, [{ group: "G1", used: 3 }]);
+    // 模型可见面纪律：说明字段为英文事实陈述；结果为紧凑 JSON（无缩进）
+    assert.match(payload.limits.qpm, /certified/);
+    assert.match(payload.limits.passive_note, /Passive replies/);
+    assert.equal(out.content[0]!.text, JSON.stringify(payload));
   } finally {
     Date.now = realNow;
   }

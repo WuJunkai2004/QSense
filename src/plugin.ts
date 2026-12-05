@@ -157,8 +157,13 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
     tools: [
       pluginTool({
         name: "quota",
-        description:
-          "主动消息额度水位（只读）：发送开关、认证等级、令牌桶余量、当日已发、官方限额常量。",
+        // 模型可见文案纪律同主仓 src/tools/defs.ts 头注释：英文、只陈述事实、两层结构
+        // （首行自足 + 正文详述；逐行字面量数组 join("\n")，禁跨行模板字面量）。QQ 平台事实可写——这是 QQ 专属工具。
+        description: [
+          `Returns the current state of this bot's QQ proactive-message budget: the limits, how many proactive messages were sent today and the remaining rate. Read-only. Fields and budget rules are described in the rest of this description.`,
+          `Returns { send_enabled, auth_level, proactive_sent_today, buckets, limits }: send_enabled is the server's sending switch; auth_level is the bot's certification level ("certified" or "uncertified"); proactive_sent_today is the number of proactive messages sent in the current Beijing-time day; buckets is the live rate-limit state { limits, bot_bucket_remaining, today_by_group, relation_remaining }, where today_by_group and relation_remaining cover the bot's allow-listed groups and buckets.limits.qpm is 0 when the bot-level rate follows auth_level; limits holds the platform's fixed numbers.`,
+          `Budget: proactive messages are limited to 60 per minute for certified and 30 per minute for uncertified bots, and to 20 per minute and 1000 per day per conversation. Passive replies do not count against this budget.`,
+        ].join("\n"),
         inputSchema: { type: "object", properties: {} },
         argsSchema: z.object({}),
         run: async (_args, ctx) => {
@@ -174,13 +179,14 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
             ),
             limits: {
               per_group_daily: PER_GROUP_DAILY,
-              qpm: "认证 bot 60 / 未认证 30（群聊主动消息）；单关系 20",
+              qpm: "Proactive messages per minute per bot: 60 if certified, 30 if uncertified; 20 per minute per conversation",
               passive_note:
-                "被动回复不计额度：群 5 分钟内 5 次 / 单聊 60 分钟内 4 次",
+                "Passive replies are not counted: up to 5 replies within 5 minutes of a group message, up to 4 within 60 minutes of a private message",
             },
           };
+          // 紧凑 JSON（同基座）：缩进对模型是纯空白 token
           return {
-            content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+            content: [{ type: "text", text: JSON.stringify(payload) }],
           };
         },
       }),
