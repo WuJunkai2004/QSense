@@ -28,6 +28,7 @@ import { z } from "zod";
 import { createQqInstance, type QqOverrides } from "./instance";
 import {
   PER_GROUP_DAILY,
+  beijingDate,
   createQuota,
   dailyTotalOf,
   type QqSendLimits,
@@ -161,7 +162,7 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
         inputSchema: { type: "object", properties: {} },
         argsSchema: z.object({}),
         run: async (_args, ctx) => {
-          const date = new Date().toISOString().slice(0, 10); // UTC 日期查询
+          const date = beijingDate(); // 与记账键同口径：北京时间自然日（UTC 日期在北京 0-8 点差一天）
           const payload = {
             send_enabled: ctx.config.sendEnabled ?? false,
             auth_level: ctx.config.authLevel ?? "uncertified",
@@ -238,7 +239,7 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
           const botId = typeof raw === "string" ? raw.trim() : "";
           const config = req.configOf(botId);
           const state = req.stateOf(botId);
-          const date = new Date().toISOString().slice(0, 10); // UTC 日期查询
+          const date = beijingDate(); // 与记账键同口径：北京时间自然日（UTC 日期在北京 0-8 点差一天）
           return {
             bot: botId,
             send_enabled: config.sendEnabled ?? false,

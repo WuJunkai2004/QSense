@@ -8,7 +8,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assertNormalizedInbound } from "@qsense/connector-testkit";
+import { assertNormalizedInbound, createTestHost } from "@qsense/connector-testkit";
+import { z } from "zod";
 import { createQqConnector, normalizeQqEnvelope } from "../src/index";
 
 const plugin = createQqConnector();
@@ -39,6 +40,56 @@ test("声明面：id/sdkRange/caps/credentialSchema/login/quota 工具形状", (
   // 平台扩展工具恒 1 个（quota）；基座 12 由 core 声明（宿主测试覆盖）
   assert.equal(plugin.tools?.length, 1);
   assert.equal(plugin.tools?.[0]?.name, "quota");
+});
+
+/** quota 工具输出形状（MCP 侧无 outputSchema；只取断言所需字段） */
+const QuotaOut = z.object({
+  send_enabled: z.boolean(),
+  auth_level: z.string(),
+  proactive_sent_today: z.number(),
+  buckets: z.object({
+    limits: z.object({
+      qpm: z.number(),
+      perRelationQpm: z.number(),
+      perGroupDaily: z.number(),
+    }),
+    bot_bucket_remaining: z.number(),
+    today_by_group: z.array(z.object({ group: z.string(), used: z.number() })),
+    relation_remaining: z.record(z.string(), z.number()),
+  }),
+  limits: z.object({
+    per_group_daily: z.number(),
+    qpm: z.string(),
+    passive_note: z.string(),
+  }),
+});
+
+test("quota 工具：当日已发按北京时间自然日查询（与记账键同口径，不读 UTC 日期键）", async () => {
+  const h = createTestHost();
+  // 钉在 UTC 20:00（= 北京次日 04:00）：UTC 日期 ≠ 北京日期——按 UTC 日期查会读到「昨天」的合计
+  const realNow = Date.now;
+  Date.now = () => Date.parse("2026-12-06T20:00:00Z");
+  try {
+    await h.state.set(
+      "qq:quota:2026-12-07",
+      JSON.stringify({ targets: { G1: 3 } }),
+    ); // 记账键（beijingDate）
+    await h.state.set(
+      "qq:quota:2026-12-06",
+      JSON.stringify({ targets: { G1: 9 } }),
+    ); // UTC 日期键：不得被读
+    const out = await plugin.tools![0]!.call("{}", {
+      host: h.host,
+      botId: "10001",
+      config: { authLevel: "certified", allowGroups: ["G1"] },
+    });
+    assert.notEqual(out.isError, true);
+    const payload = QuotaOut.parse(JSON.parse(out.content[0]!.text));
+    assert.equal(payload.proactive_sent_today, 3, "读北京日期键的合计");
+    assert.deepEqual(payload.buckets.today_by_group, [{ group: "G1", used: 3 }]);
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 /** 官方 GROUP_MESSAGE_CREATE 事件形状（官方字段事实见主仓 AGENTS.md） */
