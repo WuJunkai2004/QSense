@@ -9,7 +9,8 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 - **P4 微信 connector 已落地并真机验收（实验性；2026-11-24 收发段全通）**：`packages/connector-weixin`——iLink bot API 长轮询 + 扫码配对 + CDN 加密媒体，零运行时依赖，协议参照 `@tencent-weixin/openclaw-weixin` 2.4.10 解包自研（不用包本体）。配对握手、收发主链路、媒体双链路（入站解密内联 / 出站 CDN 直传）、发送路由 caps 收口均已实测通过。见「分仓拓扑」与「微信 iLink 协议关键事实」。
 - **OneBot v11 connector 已落地并真机验收（2026-12-02 进场当日全通）**：`packages/connector-onebot`——**通用 OneBot v11 标准接口的正向 WS 客户端，平台无关**（用户自运营服务端：SnowLuma / NapCat 等均可接；硬约束 #1 豁免条款，QSense 只连不启任何协议端）。core 零改动进场；MCP 实机收发/媒体/AT/引用全通，见「分仓拓扑」。
 - **B⁺ T6 类型系统改造完成（2026-11-25）**：零 unknown / 零万能字典 / 零 object（audit 三类恒 0），控制反转落地（SDK 工厂闭包 + JSON 文本跨界），SDK_VERSION 2.4.0；设计权威见 `types.md`，纪律见下文「类型系统纪律」。
-- 测试基线 **359/359**（`npm test` = 主仓 + 四个连接器包 test/ 聚合，零真实网络依赖）。改完必跑。
+- 测试基线 **361/361**（`npm test` = 主仓 + 四个连接器包 test/ 聚合，零真实网络依赖）。改完必跑。
+- **模型可见文案重写（2026-12-06）**：基座 12 工具的描述 / 入参描述 / 工具面报错与输出提示全部改为英文事实陈述，工具结果改紧凑 JSON（硬约束 #7）；平台扩展工具（QQ `quota` / OneBot `send_record`）同规则适用，子模块各自提交。**已定待做**：工具面按能力收口——tools/list 按发送开关与平台 caps 过滤（关着就不列出写工具、不支持撤回的平台不列出 `recall`），落地时同步修订硬约束 #5 的「恒定 12」与测试/文档。
 
 ## 硬约束（违反即返工）
 
@@ -19,6 +20,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 4. 写操作（send/send_media/recall，request_upload 上传协商同门禁）**默认关闭**：总开关在 kv `settings:runtime`，群白名单在 bots 表 `allow_groups`，经 WebUI 设置页管理、即时落库生效；写工具必须硬拒绝未授权请求。sendAuto 群聊自动把 `<@openid>` 翻译为 **SDK 平台中立出站标记** `<qs-at id="…"/>`（`packages/connector-sdk/src/at.ts`，含 `<qs-at-everyone/>`）并升级 markdown 信号——core 不持有任何平台线格式词表，标记由各连接器插件转译：QQ→官方 `<qqbot-at-user id="…"/>`（官方词汇只在 QQ 包内，官方格式直写兼容由包内 `translateOutboundAt` 承接）、OneBot→at 段、TG/WX→`restoreNeutralAt` 还原 `<@id>` 字面；仅命中 members 名册的 id（含其唯一前缀缩写，名册内反解）才替换；`<@everyone>` 不自动翻译（需管理员+每日 1 次）。
 5. **工具面 = 基座恒定 12 + 本平台声明扩展**（QQ=+1 `quota`，OneBot=+1 `send_record`）。基座名单见 `src/tools/defs.ts`；平台扩展工具由连接器插件声明，per-session ToolRouter 按 `bots.platform` 聚合——每个 bot 只含自己平台的扩展（Telegram / 微信 / OneBot bot=12 无 quota，QQ bot=13）；跨平台调用报归属文案。`POST /register`、`POST /wait`、`GET /llms.txt` 是 HTTP 管理/唤醒/文档面，**不是 MCP 工具**（不进 listTools 断言）；llms.txt 为 AI 自举**快速索引**（llmstxt.org v2.1 形态、英文：H1 + 引用块 + `Base URL:` 行 + H2 file list；规范哲学 = 索引小到能整体进上下文，**本页只放链接不放正文**），完整调用契约在细节页 `GET /llms/{mcp,wait,register}.md`；根路径 `GET /` 固定 404 返回 `See llms.txt for more information`（其余未知路径保持 Fastify 缺省 `Route GET:/xxx not found` 文案）。连接器插件经声明面可选 `llms` 字段注册平台细节页（`GET /llms/platforms/{id}.md`：声明面自动派生能力画像/扩展工具/凭据形状 + 插件正文；宿主只在 `/llms.txt` 的 `## Platform notes` 节追加一条索引行；闸门校验 title≤80/description≤160/markdown≤4096/禁行首 H1）。排版纪律：markdown/llms 正文**一段/条一行，禁手动折行**——AI 按 grep 整行匹配，人类阅读器自带软换行。整群删除只在 WebUI（`DELETE /ui/api/groups/:openid`，防消息注入诱导 agent 删数据）；注册是管理面操作，**不要**把删除或注册以任何理由加回工具面。
 6. 用户身份只有 open_id（bot 维度隔离，不可逆），**禁止**尝试获取/存储真实QQ号 / 微信号（微信侧只有 iLink 用户 id）；所有缓存表主键含 `bot_id`。**OneBot v11 平台豁免（协议本质，2026-12-02 用户裁决）**：OneBot 协议的原生 id 就是真实 QQ 号/群号——按 openid 语义原样存储、不额外遮蔽；豁免只属 onebot 平台，QQ 官方连接器继续 openid 隔离口径。
+7. **模型可见文案纪律（2026-12-06 用户裁决）**：MCP 工具的 `description` / `inputSchema` 属性描述 / 工具面报错与输出提示一律**英文**、**只陈述事实**——写做什么、入参含义、返回字段、副作用；**不写**权限/开关/默认状态/部署配置（**能力即契约**：工具在 tools/list 里即可用，不能用的靠不列出或调用时报错，报错自带原因）、工作流指令（「请继续取完」「可先调 X」「请勿重试」；工具间分工说明如「已读的历史用 browse」属适用范围，可写）、隐喻与内部黑话（宿主/控制平面/幂等账本/水位/名册/门禁/侧别/硬拒绝）、括号标签与设计理由；基座工具只写四平台恒真的内容，QQ 官方的被动窗口/额度/审核/markdown 等平台事实归平台页 `/llms/platforms/{id}.md` 与连接器自己写的报错。描述按**两层**组织（渐进式披露；度 = 仅凭「签名 + 首行」能否选对工具并做出正确调用）：**首行** = 用途 + 与兄弟工具的分工 + 不可撤销的副作用，目标 ≤ 600 字符；**正文**（其后的行）= 返回字段、状态词表、边界规则，不重复首行；参数不写进描述（`inputSchema` 属性描述就是参数文档，Code Mode 渲染成签名 JSDoc，所有 MCP 客户端随描述下发，散文里再列一遍是纯重复）。依据：OpenCode Code Mode 内联目录对非置顶工具只显示「签名 + 描述首行」（硬上限 2000 字符，正文只有模型主动 `search` 才可见，截断无声，见踩坑 #31），故首行末尾指向正文。禁任何中途折行（整行可 grep）；源码形态为逐行字面量数组 `.join("\n")`（禁跨行模板字面量）；工具结果为**紧凑 JSON**（线路层契约，对原样透传的客户端有效；Code Mode 会解析后重新序列化，对它无感）；连接器渲染进 `content` 的占位符（`![附件n]`、`[聊天记录·N条]`）保持原样、描述里原样引用。完整规则见 `src/tools/defs.ts` 头注释，回归用例 `test/helpers/tooltext.ts`（M3-10 / O-3）。
 
 ## 架构速览
 
@@ -123,7 +125,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 - tsconfig 开着 `noUnusedLocals`/`noUnusedParameters`——死导入/死参数编译期即报。
 - `packages/connector-telegram` 与 `connector-weixin` 的 `src`/`test` 已并入根 tsconfig `include`（`packages/*/src|test`），每个包另有独立 `tsconfig.json`（`extends` 根配置）供包内 `npm run typecheck`。运行时包名解析到 **dist**——改了连接器源码必须先 `npm run build` 再跑宿主测试，否则测的是旧产物；包内测试改用相对 `../src/index` 直接测源码。
 - 存储更好-sqlite3（同步API，单进程）；FTS5 用 trigram（中文检索），<3 字符查询降级 LIKE。
-- 代码风格：全局引擎单例、显式 validate 函数、中文 i18n 文案表（`src/i18n.ts`）、错误消息可操作。所有文件 UTF-8；注释与文档用中文。
+- 代码风格：全局引擎单例、显式 validate 函数、中文 i18n 文案表（`src/i18n.ts`）、错误消息可操作。所有文件 UTF-8；注释与文档用中文；例外：MCP 模型可见的工具面文案一律英文（硬约束 #7）。
 
 ## 类型系统纪律（B⁺ T6，2026-11-25 终态；设计权威 = `types.md`）
 
@@ -150,7 +152,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 
 ```bash
 npm run build      # tsc --noEmit + esbuild 四构建（改代码后先跑这个）
-npm test           # 301 用例全量（主仓 + 三个连接器包 test/ 聚合）
+npm test           # 361 用例全量（主仓 + 四个连接器包 test/ 聚合）
 npm test --workspace packages/connector-weixin   # 单包独立测试（qq/tg/wx 同）
 node scripts/type-audit.mts   # 类型审计：any/unknown/万能字典/object/as 五类计数（前三类目标恒 0）
 npm start          # 起服务（读 config.toml，自动连官方 WS 网关；默认 127.0.0.1:8787）
@@ -193,6 +195,7 @@ npm run dev        # build + node --watch
 28. **连接器/UI 是 submodule（2026-11-25 起）**：`packages/connector-qq|telegram|weixin` 与 `ui/` 都是 gitlink → 各自分支（`connector/qq|tg|wx`、`webui`）。包改动在**子模块目录内提交并推对应分支**，主仓只 `git add packages/connector-xx` 推进指针（严禁把包源码再提交进 main）；**严禁 `git submodule update`** 覆盖本地 worktree（同 ui 纪律，会毁掉本地未推改动）；clone 后必须 `git submodule update --init --recursive` 才能构建。
 29. **事件次序与重放纪律（至少一次）**：WS RESUME 补发、游标清空重拉、长轮询重投都会重复投递——去重只能靠 `(bot,scope,scopeId,msgId)`，且必须「入库成功才标记」（检查即标记曾造成整批静默丢失）；长轮询驱动「整批摄取完才推进游标」（onItem 抛错 → 游标不动）。回放/重演（`scripts/replay-normalize.mts`、迁移 v8）必须复用插件 `normalize`，不得在脚本里另写解析；会改写状态的效应（开关/审核）按事件到达序单条落地，禁止批量重排。
 30. **Windows bash 下 curl 内联中文必坏编码（2026-12-02 OneBot 注册踩过）**：控制台代码页 CP936 介入，JSON 体里的非 ASCII 字节被转码损坏且不可逆（「酱」→ 两个 U+FFFD 入库）——含非 ASCII 的 body 一律**落 UTF-8 文件后 `--data-binary @file`** 发送；已损坏的数据走 `PATCH /ui/api/bots/:appid` 改名修复，验证用 sqlite `hex(name)`（正确 UTF-8 字节而非乱码字形）。
+31. **Code Mode 内联目录只显示描述首行（2026-12-06 工具描述重写踩过）**：OpenCode `packages/core/src/codemode/catalog.ts` 的 `unpinnedSuffix` 取 `description.split("\n", 1)[0]`（上限 2000 字符）——MCP 工具都是非置顶工具，描述第一处换行之后的内容对模型不可见，且截断无声。曾把描述写成「一段一行」，结果读位置会前移、status 词表、AT 规则这些关键段落全部消失。故描述是「首行自足 + 正文详述」的两层结构（硬约束 #7），回归用例 `test/helpers/tooltext.ts`。同理：Code Mode 会把工具结果里的 JSON 文本解析后重新序列化，入参描述渲染成签名里的 JSDoc——服务端的缩进/折行对它无感，不要对着它的呈现去调线路格式。另：type-audit 按行剥离字符串，跨行模板字面量的正文行会被当代码扫描（描述里的英文 `unknown` 被误计为标注，审计从 0 跳到 1）——模型可见文案一律逐行字面量数组 join。另：edit 工具的 oldString 若带上相邻注释的开头，替换后会把余下注释行接坏（`}` 直接黏上 `（…）：`）——大段替换后必须 read/diff 复查。
 
 ## 路线图 / 待办
 

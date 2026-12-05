@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ConnectorRegistry, parseJsonWith } from "@qsense/connector-sdk";
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createOnebotConnector, ObActionReqSchema } from "@qsense/connector-onebot";
 import { WebSocketServer, WebSocket } from "ws";
 import type { AddressInfo } from "node:net";
@@ -14,6 +15,7 @@ import { configSnapshotOf, createBotHost } from "../src/connectors/host";
 import type { ConnectorSupervisor } from "../src/connectors/runtime";
 import { startHost, type HostCtx } from "./helpers/host";
 import { connectMcpClient } from "./helpers/host";
+import { assertToolTextDiscipline } from "./helpers/tooltext";
 import { createLogger } from "../src/utils/logger";
 
 const SELF = "2536456661";
@@ -209,12 +211,20 @@ test("O-3 工具面聚合：onebot bot = 基座 12 + send_record（平台扩展�
       "send_media",
       "send_record",
     ]);
-    // 参数校验冒烟：空节点 → zod refine 可操作错误（isError）
-    const bad = await client.callTool({
-      name: "send_record",
-      arguments: { id: "123", nodes: [{}] },
-    });
-    assert.equal(bad.isError, true);
+    // 模型可见面纪律（硬约束 #7）对平台扩展工具同样生效：描述英文、首行自足且 ≤ 600 字符、正文不折行、入参均有描述
+    assertToolTextDiscipline(tools.find((x) => x.name === "send_record")!);
+    // 参数校验冒烟：空节点 → zod refine 可操作错误（isError；文案英文）
+    const gate = CallToolResultSchema.safeParse(
+      await client.callTool({
+        name: "send_record",
+        arguments: { id: "123", nodes: [{}] },
+      }),
+    );
+    assert.ok(gate.success, "callTool 应答应过 CallToolResult schema");
+    assert.equal(gate.data.isError, true);
+    const block = gate.data.content[0]!;
+    assert.ok(block.type === "text");
+    assert.match(block.text, /custom message/);
   } finally {
     if (client !== null) await client.close();
     await fx.close();

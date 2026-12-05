@@ -91,7 +91,9 @@ export async function callPluginTool(
 ): Promise<ToolPayload> {
   const tool = (plugin.tools ?? []).find((t) => t.name === name);
   if (tool === undefined) {
-    return errPayload(`工具 ${name} 不属于平台 ${plugin.id} 的声明扩展。`);
+    return errPayload(
+      `Tool ${name} is not declared by the ${plugin.id} platform.`,
+    );
   }
   try {
     return await tool.call(rawArgs, ctx);

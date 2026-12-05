@@ -179,7 +179,7 @@ export function createMcpHandler(
           content: [
             {
               type: "text",
-              text: `服务繁忙（并发 ${active}/${maxConcurrent}），请稍后重试。`,
+              text: `Server busy (${active}/${maxConcurrent} tool calls in progress); this call was not executed.`,
             },
           ],
           isError: true,
@@ -199,11 +199,11 @@ export function createMcpHandler(
             owner !== undefined
               ? {
                   isError: true,
-                  text: `工具 ${name} 是平台 ${owner.id} 的扩展工具；当前 bot（${platform ?? "未知"}）的工具面不含它。请用该平台 bot 的 agent_token 访问 /mcp。`,
+                  text: `Tool ${name} belongs to the ${owner.id} platform; the current bot (${platform ?? "unknown"}) does not provide it.`,
                 }
               : {
                   isError: true,
-                  text: `未知工具：${name}。可用：${router.names().join(", ")}`,
+                  text: `Unknown tool: ${name}. Available: ${router.names().join(", ")}`,
                 };
         } else if (route.source === "base") {
           // 基座工具经 runTool：JSON 文本跨界（schema 解析在 defineTool 闭包内，
@@ -218,7 +218,7 @@ export function createMcpHandler(
           if (pctx === undefined || route.plugin === undefined) {
             result = {
               isError: true,
-              text: `平台扩展工具 ${name} 未装配（服务端未连接对应平台连接器）。`,
+              text: `Tool ${name} is not available on this server: its platform connector is not loaded.`,
             };
           } else {
             const payload = await callPluginTool(

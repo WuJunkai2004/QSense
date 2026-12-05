@@ -110,7 +110,7 @@ export function pluginTool<A>(decl: {
           content: [
             {
               type: "text",
-              text: `工具 ${decl.name} 参数不合法：${formatZodIssues(gate.error, "args")}`,
+              text: `Invalid arguments for ${decl.name}: ${formatZodIssues(gate.error, "args")}`,
             },
           ],
           isError: true,

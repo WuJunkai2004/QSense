@@ -193,14 +193,15 @@ export type NormalizedInbound = z.infer<typeof UnifiedInboundSchema>;
 // 内部统一走 schema safeParse，覆盖词表、必填字段、嵌套结构与数值有限性。
 // ---------------------------------------------------------------------------
 
-/** zod 校验失败 → 可读摘要（字段路径 + 首数条原因；不含数据值——防正文进日志） */
+/** zod 校验失败 → 可读摘要（字段路径 + 首数条原因；不含数据值——防正文进日志）。
+ *  ASCII 标点：该摘要会经工具面回到调用方模型（defs.ts / pluginTool 的参数报错）。 */
 export function formatZodIssues(error: z.ZodError, label = "message"): string {
   const parts = error.issues.slice(0, 5).map((iss) => {
     const path = iss.path.join(".");
     return `${path === "" ? "(root)" : path}: ${iss.message}`;
   });
-  const more = error.issues.length > 5 ? `（共 ${error.issues.length} 项）` : "";
-  return `${label}：${parts.join("; ")}${more}`;
+  const more = error.issues.length > 5 ? ` (${error.issues.length} issues in total)` : "";
+  return `${label}: ${parts.join("; ")}${more}`;
 }
 
 /** 单条消息形状断言（NormalizedMessage 契约；违契即抛） */

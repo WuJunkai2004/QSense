@@ -512,8 +512,7 @@ test("tts 工具层：双闸门可操作拒绝（未配置 / 未启用）", asyn
       ctx,
     );
     assert.equal(r1.isError, true);
-    assert.match(r1.text, /TTS 未配置/);
-    assert.match(r1.text, /设置页/);
+    assert.match(r1.text, /Speech synthesis is not configured/);
 
     // 配置了但该 bot 未启用
     fx.repo.setTtsConfig({
@@ -528,7 +527,7 @@ test("tts 工具层：双闸门可操作拒绝（未配置 / 未启用）", asyn
       ctx,
     );
     assert.equal(r2.isError, true);
-    assert.match(r2.text, /未启用语音/);
+    assert.match(r2.text, /not enabled for this bot/);
     assert.ok(fx.uploads.length === 0 && fx.sends.length === 0, "拒绝时不得有副作用");
 
     // TTS 上游失败 → 错误透传（含 TTS 字样），不发送

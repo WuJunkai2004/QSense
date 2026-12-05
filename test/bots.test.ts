@@ -249,10 +249,10 @@ test("M8-B9 token 绑定：bot 参数已退役（传了也被忽略）；未绑�
     // 无 botId 的 ctx（鉴权缺失）仍硬拒绝
     const unbound = await runTool("list_all", "{}", { repo: new Repo(fx.db) });
     assert.equal(unbound.isError, true);
-    assert.match(unbound.text, /未绑定/);
+    assert.match(unbound.text, /not bound to any bot/);
     const gone = await runTool("list_bots", "{}", ctx);
     assert.equal(gone.isError, true);
-    assert.match(gone.text, /未知工具/);
+    assert.match(gone.text, /Unknown tool/);
   } finally {
     fx.close();
   }

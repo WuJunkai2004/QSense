@@ -117,7 +117,7 @@ export interface UploadTicket {
   urlPath: string;
   /** 票据时效（秒） */
   expiresInSec: number;
-  /** 可复制的直传命令模板（AI friendly：照抄即用） */
+  /** 可复制的直传命令模板（模型可见：占位符用英文路径示例，不含非 ASCII） */
   curl: string;
 }
 
@@ -143,7 +143,7 @@ export class AssetStore {
       assetId,
       urlPath,
       expiresInSec: TICKET_TTL_MS / 1000,
-      curl: `curl -X PUT -H 'Content-Type: application/octet-stream' --data-binary @文件路径 "${baseUrl}${urlPath}"`,
+      curl: `curl -X PUT -H 'Content-Type: application/octet-stream' --data-binary @/path/to/file "${baseUrl}${urlPath}"`,
     };
   }
 

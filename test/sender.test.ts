@@ -723,7 +723,7 @@ test("M4-12 经 runTool/插件路由：额度耗尽报配额不足、快照进 q
     assert.ok(!payload.isError);
     const text = payload.content[0]?.text ?? "";
     assert.ok(text.includes('"today_by_group"'));
-    assert.ok(text.includes('"used": 1'));
+    assert.ok(text.includes('"used":1'), "工具结果为紧凑 JSON（无缩进空格）");
   } finally {
     fx.close();
   }

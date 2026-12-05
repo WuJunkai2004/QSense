@@ -13,6 +13,7 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { CallToolRequest } from "@modelcontextprotocol/sdk/types.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { assertToolTextDiscipline } from "./helpers/tooltext";
 import {
   ConnectorRegistry,
   type NormalizedAttachment,
@@ -400,11 +401,38 @@ test("M3-2 listTools = 基座 12 + quota；未开启发送时写工具硬拒绝"
       client,
       "send",
       { id: GROUP, text: "test" },
-      "发送功能未启用",
-      "拒绝文案应指出写工具面未开启",
+      "Sending is not available",
+      "拒绝文案应说明发送不可用",
     );
   } finally {
     // 关闭顺序（踩坑#3）：断言失败也不能跳过 client.close，否则 app.close() 等 SSE 挂死
+    await closeMcpClient(client);
+    await fx.close();
+  }
+});
+
+test("M3-10 模型可见面纪律：描述英文、首行自足（≤ 600 字符，Code Mode 目录只显示首行）、正文不折行；入参均有描述；工具结果为紧凑 JSON", async () => {
+  const fx = await setupServer();
+  let client: Client | null = null;
+  try {
+    client = await connectClient(fx.baseUrl, fx.agentToken);
+    const { tools } = await client.listTools();
+    assert.equal(tools.length, 13, "基座 12 + quota");
+    // 基座与平台扩展工具同一规则（helpers/tooltext.ts）
+    for (const t of tools) assertToolTextDiscipline(t);
+    // 工具结果紧凑 JSON：无换行无缩进（缩进对模型是纯空白 token）；信息量与缩进形态等价
+    const gate = CallToolResultSchema.safeParse(
+      await client.callTool({ name: "list_all", arguments: {} }),
+    );
+    assert.ok(gate.success, "callTool 应答应过 CallToolResult schema");
+    const block = gate.data.content[0]!;
+    if (block.type !== "text") throw new Error("list_all 首块应为文本");
+    assert.equal(
+      block.text,
+      JSON.stringify(JSON.parse(block.text)),
+      "工具结果应为紧凑 JSON",
+    );
+  } finally {
     await closeMcpClient(client);
     await fx.close();
   }
@@ -427,10 +455,10 @@ test("跨平台工具过滤（P5）：telegram bot 工具面无 quota，跨平�
       "quota 是 QQ 平台扩展工具，telegram bot 不可见",
     );
     // 跨平台调用 quota → 可操作报错（指出归属平台与本 bot 平台）
-    const deniedText = await expectToolError(client, "quota", {}, /平台 qq 的扩展工具/);
+    const deniedText = await expectToolError(client, "quota", {}, /belongs to the qq platform/);
     assert.match(deniedText, /telegram/);
     // 未知工具仍报可用名单（本平台过滤后的）
-    await expectToolError(client, "no_such_tool", {}, /未知工具/);
+    await expectToolError(client, "no_such_tool", {}, /Unknown tool/);
   } finally {
     await closeMcpClient(client);
     await fx.close();
@@ -564,12 +592,12 @@ test("M6-14 MCP 并发闸（真实路径）：占满上限后第二请求立即�
       "慢请求应已进入挂起的 sendRaw（账本已记 reserved 行）",
     );
 
-    // 请求 B：闸满 → 立即得到「服务繁忙」（此刻 A 仍挂起，B 未排队等待）
+    // 请求 B：闸满 → 立即得到「Server busy」（此刻 A 仍挂起，B 未排队等待）
     await expectToolError(
       client,
       "list_all",
       {},
-      "服务繁忙",
+      "Server busy",
     );
 
     // 释放 A：正常完成且并发槽归还——后续请求不再繁忙（无占位泄漏）
@@ -668,7 +696,7 @@ test("M3-4 browse 锚点/前后文 / get_info 群名册 / quota / 错误可操�
       client,
       "get_info",
       { id: GROUP, member_id: "NO_SUCH_MEMBER" },
-      "不在群",
+      "is not in the roster of group",
     );
 
     const quota = await callPayload(client, "quota", {});
@@ -680,8 +708,8 @@ test("M3-4 browse 锚点/前后文 / get_info 群名册 / quota / 错误可操�
       client,
       "browse",
       { id: GROUP, msg_id: "NOPE", mode: "around" },
-      "search",
-      "错误提示应引导先搜索",
+      "was not found in this conversation",
+      "不存在的锚点应报未找到",
     );
 
     // 缺参数 → 可操作错误
@@ -698,7 +726,7 @@ test("M3-4 browse 锚点/前后文 / get_info 群名册 / quota / 错误可操�
       client,
       "get_new",
       { group: GROUP },
-      "已更名 id",
+      'has been renamed to "id"',
       "旧名 group 应报更名提示",
     );
   } finally {
@@ -938,7 +966,7 @@ test("M3-5b get_records：聊天记录拍平展开（users 昵称/嵌套 depth/�
       client,
       "get_records",
       { id: GROUP, msg_id: "R0" },
-      "records_count=0",
+      "is not a forwarded chat record",
     );
   } finally {
     await closeMcpClient(client);
@@ -1031,21 +1059,21 @@ test("M3-6 get_media：图像块返回（多模态）；非图片/越界/缺消�
       client,
       "get_media",
       { id: GROUP, msg_id: "MD1", n: 2 },
-      "不是图片",
+      "is not an image",
     );
 
     await expectToolError(
       client,
       "get_media",
       { id: GROUP, msg_id: "MD1", n: 3 },
-      "越界",
+      "n must be from 1 to",
     );
 
     await expectToolError(
       client,
       "get_media",
       { id: GROUP, msg_id: "NOPE", n: 1 },
-      "search",
+      "was not found in this conversation",
     );
   } finally {
     globalThis.fetch = realFetch;
@@ -1103,11 +1131,11 @@ test("M3-6b 内联 data:URL 附件：工具输出不回显 base64 载荷（带�
     }>;
     assert.match(
       atts[0]!.url,
-      /^data:image\/png;base64,…\(内联 \d+KB，图像经 get_media 获取\)$/,
+      /^data:image\/png;base64,\[inline image \d+KB, available through get_media\]$/,
     );
     assert.equal(atts[0]!.content_type, "image/png"); // 其余元数据保留
     assert.equal(atts[1]!.url, "https://cdn.example/b.png"); // 非内联 URL 原样
-    assert.match(msg.quote_msg!.attachments![0]!.url, /内联/); // 被引内联图同样压缩
+    assert.match(msg.quote_msg!.attachments![0]!.url, /inline image/); // 被引内联图同样压缩
     assert.equal(JSON.stringify(res).includes(payload), false); // 载荷不进工具输出
 
     // get_media 仍从库列取图（data:URL 可被通用 fetch）
@@ -1287,28 +1315,28 @@ test("M3-8 单聊读取面：get_new 水位/search/browse/get_info 走 c2c 缓�
     const g = await callPayload(client, "get_new", { id: GROUP });
     assert.equal(g.count, 5, "群聊种子消息照常拉取");
 
-    // 探测语义：侧别由 id 决定——单聊 id 查群消息（及反向）均报"不存在，可先 search"
+    // 探测语义：侧别由 id 决定——单聊 id 查群消息（及反向）均报"本会话中未找到"
     await expectToolError(
       client,
       "browse",
       { id: USER, msg_id: "M1", mode: "around" },
-      "search",
-      "跨会话锚点报可定位错误",
+      "was not found in this conversation",
+      "跨会话锚点报未找到",
     );
     await expectToolError(
       client,
       "browse",
       { id: GROUP, msg_id: "C1", mode: "around" },
-      "search",
+      "was not found in this conversation",
       "反向同理",
     );
 
-    // 真不存在的消息 → 仍走"可先 search"路径
+    // 真不存在的消息 → 同样报未找到
     await expectToolError(
       client,
       "browse",
       { id: USER, msg_id: "NOPE", mode: "around" },
-      "search",
+      "was not found in this conversation",
     );
 
     // 探测失败 → 可操作错误（未知 id：两侧无缓存且不在白名单）
@@ -1316,7 +1344,7 @@ test("M3-8 单聊读取面：get_new 水位/search/browse/get_info 走 c2c 缓�
       client,
       "get_new",
       { id: "NO_SUCH_SESSION" },
-      "无法定位会话",
+      "Unknown conversation",
       "探测失败应给可操作提示",
     );
 
@@ -1330,7 +1358,7 @@ test("M3-8 单聊读取面：get_new 水位/search/browse/get_info 走 c2c 缓�
       client,
       "get_info",
       { id: USER, member_id: "NOT_A_GROUP_MEMBER" },
-      "没有群成员名册",
+      "has no member roster",
       "get_info 单聊传 member_id 应报可操作错误",
     );
 
@@ -1393,10 +1421,10 @@ test("M3-9 ID 缩写：输出唯一前缀缩写；入参缩写/全量皆反解�
       client,
       "get_new",
       { id: "OPENID_ALPHA_12345" },
-      "歧义",
+      "Ambiguous conversation id",
       "歧义缩写报可操作错误",
     );
-    assert.ok(ambiguousText.includes("2 个已知 id"), "错误列出歧义候选数");
+    assert.ok(ambiguousText.includes("it matches 2 known ids"), "错误列出歧义候选数");
   } finally {
     await closeMcpClient(client);
     await fx.close();
