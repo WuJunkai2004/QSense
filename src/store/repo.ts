@@ -359,7 +359,7 @@ export class Repo {
       MsgRow
     >(`
       SELECT rowid AS rid, * FROM messages
-      WHERE bot_id = ? AND scope = ? AND scope_id = ? AND rowid > ?
+      WHERE bot_id = ? AND scope = ? AND scope_id = ? AND rowid > ? AND direction = 0
       ORDER BY rowid ASC LIMIT ?
     `);
     this.byMsgIdStmt = db.prepare<[string, string, string, string], MsgRow>(
@@ -407,7 +407,9 @@ export class Repo {
       [number, string, string, string],
       { unread: number; last_ts: number | null }
     >(
-      "SELECT COALESCE(SUM(rowid > ?), 0) AS unread, MAX(ts) AS last_ts FROM messages WHERE bot_id = ? AND scope = ? AND scope_id = ?",
+      // 未读只数入站（direction=0）：自发补记行落在水位之上，若计入会造成
+      // 「自己刚发的消息」的幻影红点（真机踩过——send 后会话立刻未读+1）
+      "SELECT COALESCE(SUM(CASE WHEN rowid > ? AND direction = 0 THEN 1 ELSE 0 END), 0) AS unread, MAX(ts) AS last_ts FROM messages WHERE bot_id = ? AND scope = ? AND scope_id = ?",
     );
     this.listChatsStmt = db.prepare<
       [string],
@@ -1047,7 +1049,8 @@ export class Repo {
 
   // —— 读取五件套（群/私聊统一，scope 参数化） ——
 
-  /** get_new 增量拉取：锚点后按 rowid 升序 */
+  /** get_new 增量拉取：锚点后按 rowid 升序。只含入站（direction=0）——自发补记行
+   *  不进增量流（自己刚发的不是「新消息」，防模型接自己的话），历史层 browse/search 不受限 */
   getMessagesAfter(
     botId: string,
     scope: MsgScope,

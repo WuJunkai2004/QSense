@@ -33,7 +33,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
   - msg_seq 幂等：先 INSERT `sends(status=reserved, payload_hash)`，成功置 sent；同 `reply_msg_id+msg_seq` 重放返回首次结果。
   - 媒体发送 `sendMediaAuto`：官方约束一条消息仅一个 media 对象；`media` 收 `asset:<id>`（推荐）/ http(s) URL / data: base64 小图兜底，**不收本地路径**；上传失败不消耗通道额度。
   - `request_upload` 控制面/数据面分离：一次性 PUT 票据（HMAC 密钥=agent_token，15 分钟时效，落盘即作废），执行环境直传资产区（魔数嗅探把关）——字节全程不进模型上下文。
-  - bot 自发消息官方不回推 → 发送成功后本地补记（direction=1），读取层标 `author.self=true`（防模型接自己的话）。
+  - bot 自发消息官方不回推 → 发送成功后本地补记（direction=1）：**只进历史层**（browse/search/get_records 标 `author.self=true`）；**不进增量层**（get_new 拉取与 list_new 未读只认 direction=0——自发行不计未读不返回，防「自己刚发的被当新消息」回声，2026-12-05 真机踩过）。
   - **群身份不进消息流**：官方 `author.member_role`（owner/admin/member）仍入库（`messages.author_role` / `members.member_role`，WebUI 与 `get_info` 名册用），但 MCP 消息输出的 `author` 只给 `{id,name,self?}`——群身份是「某人在某群」的属性，逐条携带会让模型在不同群之间串味（同一人 A 群群主、B 群管理员），且给消息注入提供虚假授权暗示；要查某群角色走 `get_info`（作用域显式）。
   - 发送错误语义：**先问插件**（connector-qq `qqSendError`：官方码→可操作文案 + 审核 pending + markdown 降级判定），core i18n 只留平台无关兜底。
   - MESSAGE_AUDIT 回填是启发式（定位最早 pending 行）——出现 304023/304024 审核场景时校准。

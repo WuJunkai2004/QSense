@@ -425,7 +425,8 @@ function resolveKnownId(
 // —— 行 → 输出形状：无任何会话回显（id 是 agent 刚传的参数，不再 echo）；
 // 引用命中缓存时以 quote_msg 结构化字段呈现（content 只留本条正文，防被引原文混入）；
 // 不含 raw_json/elements_json（content 已含展开文本）；bot 自发消息落库 direction=1（官方不回推，
-// 发送侧本地补记），读取层据此标 author.self=true（防模型接自己的话）——
+// 发送侧本地补记），历史层（browse/search/get_records）据此标 author.self=true；
+// 增量层（get_new 拉取与 list_new 未读）不含自发行——自己刚发的不是「新消息」（回声，真机踩过）——
 
 function msgOut(repo: Repo, botId: string, row: MsgRow): MessageOut {
   // author.name 一律取 users 表当前昵称（改名后历史消息同步展示新名）；行内快照兜底
@@ -753,7 +754,7 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "get_new",
     description:
-      "增量拉取某会话在已读水位之后的新消息（按到达序；会话侧别由 id 自动探测）。拉取即已读：水位由服务端自动推进，重复调用不会重拉。has_more=true 表示还有剩余，请继续调用直至取完。可先看 list_new 找出有未读的会话。",
+      "增量拉取某会话在已读水位之后的新消息（按到达序；会话侧别由 id 自动探测）。只含入站消息——bot 自己刚发出的消息不计未读、不进本流（不会作为新消息回来）。拉取即已读：水位由服务端自动推进，重复调用不会重拉。has_more=true 表示还有剩余，请继续调用直至取完。可先看 list_new 找出有未读的会话。",
     inputSchema: {
       type: "object",
       required: ["id"],

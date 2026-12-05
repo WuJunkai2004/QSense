@@ -469,15 +469,40 @@ test("M3-3 闭环：会话列表 → 取新消息（拉取即已读） → 关�
     const news2 = await callPayload(client, "list_new", {});
     assert.equal(news2.count, 0);
 
-    // 新消息到达 → 再次未读；增量拉取只给新消息
+    // 自发补记行（direction=1）：不计未读、不进增量流——自己刚发的不是「新消息」
+    // （回声 bug 真机踩过：send 后会话立刻红点、get_new 返回自己的话，模型接自己的话）
     new Repo(fx.db).saveOutgoing({
       botId: "10001",
       scope: "group",
       scopeId: GROUP,
-      msgId: "M6",
-      content: "新到的消息",
+      msgId: "M_SELF",
+      content: "自己刚说的话",
       ts: Date.now(),
-      authorName: null,
+      authorName: "t",
+    });
+    const newsSelf = await callPayload(client, "list_new", {});
+    assert.equal(newsSelf.count, 0);
+    const incSelf = await callPayload(client, "get_new", { id: GROUP });
+    assert.equal(incSelf.count, 0);
+
+    // 入站新消息到达 → 再次未读；增量拉取只给新消息（自发行 M_SELF 被跳过且不被吞——
+    // 其后的入站行正常返回，水位只落在入站行上）
+    new Repo(fx.db).saveMessage({
+      botId: "10001",
+      scope: "group",
+      scopeId: GROUP,
+      msgId: "M6",
+      authorOpenid: "U1",
+      authorName: "小明",
+      authorRole: "member",
+      ts: Date.now(),
+      text: "新到的消息",
+      content: "新到的消息",
+      quote: null,
+      records: [],
+      mentions: [],
+      attachments: [],
+      rawJson: "{}",
     });
     const news3 = await callPayload(client, "list_new", {});
     assert.equal(news3.count, 1);
