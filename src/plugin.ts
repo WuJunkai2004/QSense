@@ -140,42 +140,55 @@ export function createOnebotConnector(
     tools: [
       pluginTool({
         name: "send_record",
-        description:
-          "发送合并转发（聊天记录）卡片：从零生造一组对话节点渲染为聊天记录样式。nodes 每项三选一：{author, text} 文本节点 / {author, text, image} 图文节点（image 来源同 send_media：asset:<id> 推荐 / http(s) URL / data: 小图）/ {quote_msg_id} 快照节点（引用会话内已有消息，生成该消息的快照行）。author=成员 id（唯一前缀缩写或全量，bot 自身 id 直通）；name 省略时自动用名册昵称。门禁与 send 相同（总开关+群白名单），幂等账本与自发补记同 send（browse/get_records 可回读）。注意：节点 text 不支持 AT（@提及，写 <@…> 会被拒绝）；引用快照行里的 AT 自动脱敏为 [AT]。适合汇总多事项、演示对话、分条叙述；单条普通消息请用 send。",
+        // 模型可见文案纪律同主仓 src/tools/defs.ts 头注释：英文、只陈述事实、两层结构
+        // （首行自足 + 正文详述；逐行字面量数组 join("\n")，禁跨行模板字面量）。
+        description: [
+          `Sends a merged-forward chat record to a conversation as this bot: a card that presents given messages as a sequence of chat messages. Node rules are described in the rest of this description.`,
+          `Each node is either a custom message { author, name?, text?, image? } or a snapshot { quote_msg_id } of an existing message of this conversation. In a custom message author is a member of the conversation (as listed by get_info) or this bot's own id, in abbreviated or full form; name overrides the displayed author name (default: the member's known name); at least one of text and image is required. A snapshot copies the author, text and first image of the quoted message.`,
+          `image takes the same forms as media in send_media: "asset:<id>", an http(s) URL, or a "data:image/…;base64,…" URL for a small image.`,
+          `AT tags such as <@id> are not supported in the text of custom nodes; inside snapshots they are replaced by the literal [AT].`,
+          `Returns { status, provider_msg_id }. The record is stored in history as one message with records_count equal to the number of nodes; get_records expands it.`,
+        ].join("\n"),
         inputSchema: {
           type: "object",
           required: ["id", "nodes"],
           properties: {
             id: {
               type: "string",
-              description: "目标会话 id（群或私聊；list_all/list_new 的 conversations[].id，缩写/全量均可）",
+              description:
+                "Conversation id: a group id or private-chat id as returned by list_all. Abbreviated and full forms are both accepted.",
             },
             nodes: {
               type: "array",
               description:
-                "记录节点（1-100 个，按序渲染）：{author, name?, text} / {author, name?, text, image} / {quote_msg_id} 三选一",
+                "The messages of the record, 1-100 items, displayed in array order.",
               items: {
                 type: "object",
                 properties: {
                   author: {
                     type: "string",
-                    description: "自定义节点：作者成员 id（缩写/全量/bot 自身 id）",
+                    description:
+                      "Custom message: a member of the conversation (abbreviated or full id) or this bot's own id.",
                   },
                   name: {
                     type: "string",
-                    description: "自定义节点：作者显示名（省略=自动用名册昵称）",
+                    description:
+                      "Custom message: the displayed author name. Defaults to the member's known name.",
                   },
                   text: {
                     type: "string",
-                    description: "自定义节点：正文（与 image 至少一项）",
+                    description:
+                      "Custom message: the text. At least one of text and image is required.",
                   },
                   image: {
                     type: "string",
-                    description: "自定义节点：图片来源（asset:<id> / http(s) URL / data: base64 小图）",
+                    description:
+                      'Custom message: an image, in the same forms as media in send_media ("asset:<id>", an http(s) URL, or a "data:image/…;base64,…" URL).',
                   },
                   quote_msg_id: {
                     type: "string",
-                    description: "快照节点：引用会话内已有消息 id（与本节点其他字段互斥）",
+                    description:
+                      "Snapshot: the msg_id of an existing message of this conversation. Cannot be combined with author, name, text or image.",
                   },
                 },
               },
@@ -200,7 +213,7 @@ export function createOnebotConnector(
                     (n.author !== undefined && n.author !== "" && (n.text !== undefined || n.image !== undefined)),
                   {
                     message:
-                      "节点三选一：{author, text} / {author, text, image} / {quote_msg_id}（quote_msg_id 与 author/text/image 互斥；自定义节点 author 必填且 text/image 至少一项）",
+                      "Each node must be either a custom message { author, text?, image? } with author set and at least one of text and image, or a snapshot { quote_msg_id } without author, name, text or image.",
                   },
                 ),
             )
