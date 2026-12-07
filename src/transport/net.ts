@@ -8,8 +8,11 @@
 // - 主动消息：msg_type 0 / 7，无 msg_id/msg_seq，message_reference 照常受理。
 // - scope 映射：core 会话形态标签 chat → 官方 API scope "c2c"；group → "group"
 
+import { stat } from "node:fs/promises";
 import {
   ApiClient,
+  ChunkedMediaApi,
+  LARGE_FILE_THRESHOLD,
   MediaApi,
   MediaFileType,
   MessageApi,
@@ -45,13 +48,15 @@ export interface QQSendApi {
     messageId: string,
     creds: { appId: string; clientSecret: string },
   ): Promise<void>;
-  /** 富媒体上传，返回官方 file_info（TTL 24h，按会话绑定可复用）；mediaType 决定官方 file_type */
+  /** 富媒体上传，返回官方 file_info（TTL 24h，按会话绑定可复用）；mediaType 决定官方
+   *  file_type；fileName 为附件名（send_file 下发，分片与二进制直传路径官方必填） */
   uploadMedia(
     scope: "group" | "c2c",
     targetId: string,
     creds: { appId: string; clientSecret: string },
     src: MediaSourceWire,
     mediaType: MediaKind,
+    fileName?: string,
   ): Promise<string>;
 }
 
@@ -207,6 +212,38 @@ export interface QqNetDeps {
   apiFor?: (app: { appid: string; secret: string }) => QQSendApi;
 }
 
+/** core MediaKind → 官方 file_type（穷尽 switch；官方 4=文件，任意格式，展示文件卡片）。
+ *  send_file 落地（2026-12-07）前「非语音一律 IMAGE」——file 类别此前无人下发。
+ *  video：core v1 不产出该类别（视频只按附件发、各平台 caps.media.video 均 false），
+ *  映射补全为官方 file_type=2 以保持 switch 穷尽。 */
+export function fileTypeOf(kind: MediaKind): MediaFileType {
+  switch (kind) {
+    case "image":
+      return MediaFileType.IMAGE;
+    case "voice":
+      return MediaFileType.VOICE;
+    case "video":
+      return MediaFileType.VIDEO;
+    case "file":
+      return MediaFileType.FILE;
+  }
+}
+
+/** 上传源大小（字节），官方 QQBot.computeSourceSize 的镜像：URL 源未知（null，
+ *  由平台下载转存并自判大小）；file 源 fs.stat（stat 失败回落 null → 走直传，
+ *  由官方 API 报具体错误）；b64 源按解码后大小。 */
+export async function sourceSizeOf(src: MediaSourceWire): Promise<number | null> {
+  if (src.kind === "url") return null;
+  if (src.kind === "file") {
+    try {
+      return (await stat(src.path)).size;
+    } catch {
+      return null;
+    }
+  }
+  return Buffer.from(src.data, "base64").length;
+}
+
 /** 生产 SDK 适配（自 sender.api() 迁入）：懒建，进程内复用 */
 export function buildSdkSendApi(
   deps: Pick<QqNetDeps, "tokenManager" | "log">,
@@ -223,26 +260,46 @@ export function buildSdkSendApi(
     markdownSupport: true,
   });
   const mediaApi = new MediaApi(client, deps.tokenManager);
+  const chunkedApi = new ChunkedMediaApi(client, deps.tokenManager);
   return {
     sendRaw: (scope, targetId, creds, body) =>
       // 浅拷贝出对象字面量（隐式索引签名）——官方 SDK sendRaw 形参是 Record 线格式
       messageApi.sendRaw(scope, targetId, creds, { ...body }),
     recallMessage: (scope, targetId, messageId, creds) =>
       messageApi.recallMessage(scope, targetId, messageId, creds),
-    uploadMedia: (scope, targetId, creds, src, mediaType) =>
-      mediaApi
-        .uploadMedia(
+    uploadMedia: async (scope, targetId, creds, src, mediaType, fileName) => {
+      const fileType = fileTypeOf(mediaType);
+      const size = await sourceSizeOf(src);
+      if (src.kind !== "url" && size !== null && size >= LARGE_FILE_THRESHOLD) {
+        // 字节源 ≥ 5 MB（官方 LARGE_FILE_THRESHOLD）走分片（upload_prepare → 分片
+        // PUT 预签名 URL → 合并换 file_info，file_name 官方必填）；分派规则镜像
+        // 官方 QQBot.uploadMedia。chunked 源只收 localPath（带 size）与 buffer 两形态。
+        const up = await chunkedApi.uploadChunked({
           scope,
           targetId,
-          mediaType === "voice" ? MediaFileType.VOICE : MediaFileType.IMAGE,
+          fileType,
+          source:
+            src.kind === "file"
+              ? { kind: "localPath", path: src.path, size }
+              : { kind: "buffer", buffer: Buffer.from(src.data, "base64"), fileName },
           creds,
-          src.kind === "url"
-            ? { url: src.url }
-            : src.kind === "file"
-              ? { localPath: src.path }
-              : { fileData: src.data },
-        )
-        .then((up) => up.file_info),
+          fileName,
+        });
+        return up.file_info;
+      }
+      // ≤ 5 MB 字节源走二进制直传（file_data ≤ 5 MB）；URL 一律直传（平台下载转存）
+      const opts =
+        src.kind === "url"
+          ? { url: src.url }
+          : src.kind === "file"
+            ? { localPath: src.path }
+            : { fileData: src.data };
+      const up = await mediaApi.uploadMedia(scope, targetId, fileType, creds, {
+        ...opts,
+        fileName,
+      });
+      return up.file_info;
+    },
   };
 }
 
@@ -285,6 +342,7 @@ export function createQqNet(deps: QqNetDeps): ConnectorNet {
         creds,
         wire.source,
         wire.kind,
+        wire.fileName,
       );
       return { handle: fileInfo };
     },

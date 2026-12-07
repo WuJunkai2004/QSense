@@ -111,7 +111,7 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
     title: "QQ 官方机器人",
     caps: {
       scopes: ["group", "c2c"],
-      media: { image: true, voice: true, video: false, file: false },
+      media: { image: true, voice: true, video: false, file: true },
       recall: true,
       passiveWindow: true,
       quota: true,
@@ -144,6 +144,9 @@ export function createQqConnector(opts: QqConnectorOpts = {}): QqConnectorPlugin
 - Proactive sends may enter **manual review** (official codes 304023/304024); the outcome is filled back asynchronously through the message-audit event — do not resend the same content.
 - Markdown (msg_type=2) requires template permission; without it sends automatically degrade to plain text (official code 304036).
 - A send carries at most one media object; upload handles (\`file_info\`) stay valid for 24h and are deduplicated by content.
+- File sends (\`send_file\`) use the official file type 4: delivered as a downloadable file card that keeps its file name, with no format restrictions. Sources of 5 MB or more are uploaded in parts, which takes longer; http(s) URLs are fetched and stored by the platform itself.
+- File size limits: soft limits are 20 MB (images), 30 MB (videos), 20 MB (voice), 200 MB (files) — content over a soft limit is uploaded as a plain file instead; 200 MB is the hard limit for every type.
+- Unsupported file formats are rejected (official code 850019). The daily file upload capacity is limited (official code 40093002): no more file sends until the platform resets its calendar day.
 - Recall requires the bot to be a group admin of that group; otherwise only its own messages can be recalled.
 - The platform-only \`quota\` tool reports the current budget state.
 

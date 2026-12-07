@@ -16,6 +16,8 @@ export {
   buildReplyBody,
   buildSdkSendApi,
   createQqNet,
+  fileTypeOf,
+  sourceSizeOf,
   scopeToApi,
   appOfCreds,
   translateOutboundAt,
@@ -64,5 +66,6 @@ export {
   extractBizCode,
   isAuditPendingCode,
   isMarkdownPermissionError,
+  isUploadDailyLimitError,
   qqSendError,
 } from "./errors";

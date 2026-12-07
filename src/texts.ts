@@ -41,6 +41,10 @@ const zh = {
   err_40054002: "机器人被禁言（官方码 40054002），无法发送。请等待解禁。",
   err_40034006:
     "消息内容被官方判定违规（官方码 40034006），已放弃。请修改内容。",
+  err_850019:
+    "官方不支持该文件格式（官方码 850019），上传被拒。请更换文件类型或格式（改扩展名无效，需更换真实格式）。",
+  err_40093002:
+    "已超过今日文件发送容量上限（官方码 40093002，官方按自然日重置）。今日不再发送文件：可改用 send_media（图片/语音）或文字说明代替，次日额度恢复后再发文件。",
 } as const;
 
 const en: Record<keyof typeof zh, string> = {
@@ -83,6 +87,10 @@ const en: Record<keyof typeof zh, string> = {
   err_40054002: "Bot is muted (official code 40054002). Wait for unmute.",
   err_40034006:
     "Content rejected by official audit (code 40034006). Abandoned; modify the content.",
+  err_850019:
+    "The platform rejected this file format (official code 850019). Use a different file type or real format (renaming the extension does not help).",
+  err_40093002:
+    "Today's file upload capacity limit is exhausted (official code 40093002, resets on the platform's calendar day). No more file sends today: use send_media (image/voice) or a text description instead, and retry files tomorrow.",
 };
 
 export type QqTextKey = keyof typeof zh;

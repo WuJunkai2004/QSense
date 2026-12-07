@@ -26,7 +26,7 @@ test("声明面：id/sdkRange/caps/credentialSchema/login/quota 工具形状", (
     image: true,
     voice: true,
     video: false,
-    file: false,
+    file: true, // send_file（2026-12-07）：file_type=4 映射 + ≥5MB 分片，真机验证通过后翻转
   });
   // 凭据形状：appid+secret 必填；secret 是唯一敏感键（打码面）
   assert.deepEqual(plugin.credentialSchema.required, ["appid", "secret"]);

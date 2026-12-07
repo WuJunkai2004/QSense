@@ -7,8 +7,12 @@ import {
   buildProactiveBody,
   buildReplyBody,
   createQqNet,
+  extractBizCode,
+  fileTypeOf,
+  isUploadDailyLimitError,
   qqSendError,
   scopeToApi,
+  sourceSizeOf,
   type QQSendApi,
   type QqSendBody,
 } from "../src/index";
@@ -261,7 +265,7 @@ test("createQqNet：wire → QQSendApi 映射（scope/目标/凭据/线格式/�
       recallMessage: async (scope, targetId, messageId) => {
         recalls.push({ scope, targetId, messageId });
       },
-      uploadMedia: async (scope, targetId, _creds, src, kind) => {
+      uploadMedia: async (scope, targetId, _creds, src, kind, _fileName) => {
         uploads.push({ scope, targetId, kind, src });
         return `FILEINFO_${uploads.length}`;
       },
@@ -304,4 +308,97 @@ test("createQqNet：wire → QQSendApi 映射（scope/目标/凭据/线格式/�
   assert.deepEqual(upR, { handle: "FILEINFO_1" });
   assert.equal(uploads[0]!.kind, "voice");
   assert.deepEqual(uploads[0]!.src, { kind: "url", url: "https://example.com/a.mp3" });
+});
+
+test("fileTypeOf：core MediaKind → 官方 file_type 穷尽映射（file=4 为 send_file 落地新增，此前非语音一律 IMAGE）", () => {
+  // 线值（官方 MediaFileType）：1 图 / 2 视频 / 3 语音 / 4 文件（任意格式，卡片可下载）
+  assert.equal(fileTypeOf("image"), 1);
+  assert.equal(fileTypeOf("voice"), 3);
+  assert.equal(fileTypeOf("file"), 4);
+  // video：core v1 不产出（视频只按附件发），映射补全保持 switch 穷尽
+  assert.equal(fileTypeOf("video"), 2);
+});
+
+test("sourceSizeOf：官方 computeSourceSize 镜像——URL 源 null；file 源 fs.stat（失败回落 null）；b64 源按解码后大小", async () => {
+  assert.equal(
+    await sourceSizeOf({ kind: "url", url: "https://example.com/a.bin" }),
+    null,
+    "URL 源大小未知，由平台下载转存自判",
+  );
+  // b64："hello world" 的 base64 → 解码 11 字节
+  assert.equal(await sourceSizeOf({ kind: "b64", data: "aGVsbG8gd29ybGQ=" }), 11);
+
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "qq-net-test-"));
+  try {
+    const big = path.join(dir, "big.bin");
+    await fs.writeFile(big, Buffer.alloc(6 * 1024 * 1024));
+    assert.equal(
+      await sourceSizeOf({ kind: "file", path: big }),
+      6 * 1024 * 1024,
+      "file 源（服务端资产路径）取 fs.stat 大小",
+    );
+    assert.equal(
+      await sourceSizeOf({ kind: "file", path: path.join(dir, "missing.bin") }),
+      null,
+      "stat 失败回落 null → 走直传由官方 API 报具体错误",
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("createQqNet：send_file 形态——kind=file 与 wire.fileName 透传到发送 API（引用裁决：文件不带引用块，与上传无关）", async () => {
+  const seen: Array<{ kind: string; fileName?: string }> = [];
+  const net = createQqNet({
+    creds: { botId: "10001", platform: "qq", credential: CREDS },
+    tokenManager: {} as never,
+    log: { debug() {}, info() {}, warn() {}, error() {}, fatal() {}, child() { return this; } },
+    apiFor: (): QQSendApi => ({
+      sendRaw: async () => ({ id: "PM_F" }),
+      recallMessage: async () => {},
+      uploadMedia: async (_scope, _targetId, _creds, _src, kind, fileName) => {
+        seen.push({ kind, fileName });
+        return "FILEINFO_F";
+      },
+    }),
+  });
+  await net.uploadMedia!({
+    botId: "10001",
+    target: "G1",
+    scope: "group",
+    kind: "file",
+    source: { kind: "file", path: "C:/assets/e984f5b35ad561ce378207b00bfd4239" },
+    fileName: "qs-file-test.pdf",
+  });
+  assert.deepEqual(seen, [{ kind: "file", fileName: "qs-file-test.pdf" }]);
+});
+
+test("sendError 语义面（send_file 扩展）：850019 不支持的文件格式；40093002 当日容量上限（UploadDailyLimitExceededError 不带 bizCode，按错误名识别）", () => {
+  const fmt = qqSendError.describe?.(new FakeApiError(850019));
+  assert.match(fmt ?? "", /850019/);
+  assert.match(fmt ?? "", /格式/);
+
+  // 官方 SDK 形态：upload_prepare 回 40093002 时抛 UploadDailyLimitExceededError——
+  // 无 bizCode，name 固定为 "UploadDailyLimitExceededError"
+  class FakeDailyLimitError extends Error {
+    override name = "UploadDailyLimitExceededError";
+    constructor() {
+      super("upload_prepare fallback");
+    }
+  }
+  const daily = new FakeDailyLimitError();
+  assert.equal(isUploadDailyLimitError(daily), true, "按错误名识别");
+  assert.equal(extractBizCode(daily), null, "该错误不带 bizCode");
+  assert.match(qqSendError.describe?.(daily) ?? "", /40093002/);
+  assert.match(qqSendError.describe?.(daily) ?? "", /容量上限/);
+
+  // 直传路径直接回码的形态（ApiError 带 bizCode）同样识别
+  assert.equal(isUploadDailyLimitError(new FakeApiError(40093002)), true);
+  assert.match(qqSendError.describe?.(new FakeApiError(40093002)) ?? "", /40093002/);
+  // 其他错误不受影响
+  assert.equal(isUploadDailyLimitError(new FakeApiError(40034004)), false);
+  assert.equal(isUploadDailyLimitError(new Error("网络错误")), false);
 });

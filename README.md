@@ -10,7 +10,7 @@ QSense 的 QQ 官方机器人连接器（契约 v2 纯网络插件）。独立�
 
 | 面 | 内容 |
 | --- | --- |
-| `caps` | group + chat；媒体四项；`quota: true`（唯一声明额度扩展工具的平台） |
+| `caps` | group + chat；媒体四项（image / voice / file 可发，video 未启用）；`quota: true`（唯一声明额度扩展工具的平台） |
 | `normalize` | 官方事件信封 → `NormalizedMessage` / `InboundEffect`（解读权在插件；wire schema 见 `src/protocol/wire.ts`） |
 | `create` | 每 bot 一个 `ConnectorInstance`：`GatewayConnection` 生命周期 + `net.*` 发送原语 |
 | `hooks` | `verifyCredential`（token + 网关地址两级）、`proactiveGate` / `proactiveRecord`（令牌桶 + 日额度） |
@@ -38,7 +38,7 @@ HTTP），因此数据面接不进宿主 NetKit：
 | `src/inbound/normalize.ts` + `src/inbound/expand.ts` | 事件解读（消息/引用/聊天记录/附件） |
 | `src/protocol/wire.ts` | 事件线格式 zod schema（元素判别联合 0/3/101/102/103 + 容错字段） |
 | `src/protocol/intents.ts` / `src/protocol/logmeta.ts` | intents 位 / SDK 日志字段提取 |
-| `src/transport/net.ts` | 发送原语：语义 wire → 官方线格式（msg_type 0/2/7 + message_reference） |
+| `src/transport/net.ts` | 发送原语：语义 wire → 官方线格式（msg_type 0/2/7 + message_reference）；uploadMedia 线——file_type 穷尽映射 + ≥5 MB 分片（分派镜像官方 `QQBot.uploadMedia`，URL 一律直传） |
 | `src/quota.ts` | 令牌桶 + 每日额度（StatePort 计数器，北京时间自然日） |
 | `src/login/qrbind.ts` / `src/transport/token.ts` / `src/transport/url.ts` | 扫码配对 / token 服务 / 网关地址 |
 | `src/errors.ts` / `src/texts.ts` | 官方码 → 可操作文案（包内自包含 zh/en） |

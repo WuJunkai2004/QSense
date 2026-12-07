@@ -23,10 +23,19 @@ export function isAuditPendingCode(e: Error): boolean {
   return code === 304023 || code === 304024;
 }
 
+/** 40093002：超过当日文件发送容量上限。官方 SDK 在 `upload_prepare` 返回该码时抛
+ *  UploadDailyLimitExceededError——该错误**不带 bizCode**，须按错误名识别；
+ *  分片路径之外的直传路径若直接回码，则仍走 bizCode 判定。 */
+export function isUploadDailyLimitError(e: Error): boolean {
+  return e.name === "UploadDailyLimitExceededError" || extractBizCode(e) === 40093002;
+}
+
 /** 官方错误码 → 包内文案键（未登记的码 = undefined → core 通用兜底） */
 const DIRECT: Record<number, QqTextKey> = {
   304023: "send_audit_pending",
   304024: "send_audit_pending",
+  850019: "err_850019",
+  40093002: "err_40093002",
   40034004: "err_40034004",
   40034005: "err_40034005",
   304027: "err_304027",
@@ -45,6 +54,9 @@ export const qqSendError = {
   isAuditPending: isAuditPendingCode,
   isMarkdownDowngrade: isMarkdownPermissionError,
   describe(e: Error): string | undefined {
+    // UploadDailyLimitExceededError 不带 bizCode，须先按错误名识别（见
+    // isUploadDailyLimitError 注释），否则 extractBizCode 得 null 直接落兜底
+    if (isUploadDailyLimitError(e)) return tt("err_40093002");
     const biz = extractBizCode(e);
     if (biz === null) return undefined;
     const key = DIRECT[biz];
