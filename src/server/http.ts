@@ -427,30 +427,21 @@ export function buildServer(deps: ServerDeps) {
       return reply.code(code).send({ error: why[code] ?? "校验失败。" });
     }
     const body = req.body;
-    if (!Buffer.isBuffer(body)) {
+    if (!Buffer.isBuffer(body) || body.length === 0) {
       return reply.code(400).send({
-        error: "请求体缺失：请以二进制（--data-binary）直传图片字节。",
+        error: "请求体缺失或为空：请以二进制（--data-binary）直传文件字节。",
       });
     }
-    try {
-      const { mime, size } = deps.assets.save(assetId, body);
-      httpLog.info("asset stored", { assetId, botId, mime, size });
-      return {
-        ok: true,
-        asset_id: assetId,
-        mime,
-        size,
-        next: `send_media({ group, media: "asset:${assetId}", text: "配文" })`,
-      };
-    } catch (e) {
-      if (e instanceof RangeError) {
-        return reply.code(415).send({
-          error:
-            "内容不是图片/音频（魔数嗅探失败）。仅支持 png/jpeg/gif/webp/bmp 与 mp3/wav/silk。",
-        });
-      }
-      throw e;
-    }
+    // 任意类型落盘（save 只存不解析，2026-12-07 起）；引用方式见 next
+    const { mime, size } = deps.assets.save(assetId, body);
+    httpLog.info("asset stored", { assetId, botId, mime, size });
+    return {
+      ok: true,
+      asset_id: assetId,
+      mime,
+      size,
+      next: `send_media({ id, media: "asset:${assetId}", text }) for an image or voice message, or send_file({ id, file: "asset:${assetId}", filename, text }) for a file of any type`,
+    };
   });
 
   // WebUI：registry、connectors、botStatuses 齐备时才挂载 /ui

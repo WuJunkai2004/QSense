@@ -212,20 +212,22 @@ describe("sdk/gates", () => {
   });
 
   it("保留名冲突硬失败", () => {
-    const p = makePlugin({
-      tools: [
-        {
-          name: "list_all",
-          description: "x",
-          inputSchema: { type: "object" },
-          call: async () => ({
-            content: [{ type: "text", text: "" }],
-          }),
-        },
-      ],
-    });
-    assert.throws(() => validatePlugin(p), GateError);
-    assert.throws(() => validatePlugin(p), /保留名/);
+    for (const name of ["list_all", "send_file"]) {
+      const p = makePlugin({
+        tools: [
+          {
+            name,
+            description: "x",
+            inputSchema: { type: "object" },
+            call: async () => ({
+              content: [{ type: "text", text: "" }],
+            }),
+          },
+        ],
+      });
+      assert.throws(() => validatePlugin(p), GateError);
+      assert.throws(() => validatePlugin(p), /保留名/);
+    }
   });
 
   it("inputSchema 顶层必须 object、required 必须引用存在的属性", () => {
@@ -326,12 +328,13 @@ describe("sdk/router", () => {
     assert.equal(router.resolve("nope"), null);
   });
 
-  it("names() = 基座 12 + 插件扩展，排序", () => {
+  it("names() = 基座 13 + 插件扩展，排序", () => {
     const router = new ToolRouter(BASE_TOOL_NAMES);
     router.registerPlugin(makePlugin());
     const names = router.names();
-    assert.equal(names.length, 13);
+    assert.equal(names.length, 14);
     assert.ok(names.includes("quota"));
+    assert.ok(names.includes("send_file"));
     assert.deepEqual(names, [...names].sort());
   });
 

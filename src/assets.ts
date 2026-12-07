@@ -1,8 +1,10 @@
 // 资产暂存与上传票据（控制平面/数据平面分离，2026-10-27 定案）：
 // request_upload 工具签发一次性 PUT 票据（HMAC-SHA256 按 bot 的 agent_token 派生密钥，
 // 15 分钟时效）→ 执行环境（curl/fetch）直传数据端点 PUT /assets/{botId}/{assetId} →
-// 字节落盘 DATA_DIR/assets/ → send_media 以 media:"asset:<id>" 引用发送。
-// 文件字节不进 MCP 消息，也不进模型上下文（ADR：票据/预签名 URL 是 2026 最佳实践）。
+// 字节落盘 DATA_DIR/assets/ → send_media / send_file 以 asset:<id> 引用发送。
+// 资产只存不解析（2026-12-07 起收任意类型，≤ 20 MB）：魔数嗅探只产出回执里的 mime
+// 并供 send_media 的图/音分类，不作为收与不收的依据；文件字节不进 MCP 消息，也不进
+// 模型上下文（ADR：票据/预签名 URL 是 2026 最佳实践）。
 // 资产全局共享（人类视角"本服务的素材库"），独立于消息缓存（消息缓存永不自动清理）。
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -99,6 +101,57 @@ export function sniffPathMime(path: string): string | null {
   }
 }
 
+/** 文件名码点上限（对齐微信包内口径） */
+const MAX_FILE_NAME_CP = 80;
+/** 截断时整体保留的扩展名码点上限（超出按普通名字截断） */
+const MAX_KEPT_EXT_CP = 16;
+
+/**
+ * 文件名清洗（send_file 的 filename 入参与 URL 尾段共用）：只取 basename、去控制字符、
+ * 平台不容字符换下划线、码点上限 80——截断不落在扩展名中间（收件端靠扩展名识别类型），
+ * 末尾的点/空白去除。清洗后为空或纯点名字返回 null，调用方拒绝。
+ */
+export function sanitizeFileName(raw: string): string | null {
+  const base = raw.split(/[\\/]/).pop() ?? "";
+  let name = [
+    ...base
+      .replace(/[\u0000-\u001f\u007f]/g, "")
+      .replace(/[<>:"/\\|?*]/g, "_")
+      .trim(),
+  ];
+  if (name.length > MAX_FILE_NAME_CP) {
+    const dot = name.lastIndexOf(".");
+    const extLen =
+      dot > 0 && name.length - dot <= MAX_KEPT_EXT_CP
+        ? name.length - dot
+        : 0;
+    name = [
+      ...name.slice(0, MAX_FILE_NAME_CP - extLen),
+      ...name.slice(name.length - extLen),
+    ];
+  }
+  const out = name.join("").replace(/[. ]+$/, "").trim();
+  return out === "" || /^\.+$/.test(out) ? null : out;
+}
+
+/** http(s) URL 尾段作文件名候选：须带扩展名（与 SDK NetKit materialize 的
+ *  urlBasename 同口径），百分号解码；无可用尾段返回 null */
+export function fileNameFromUrl(url: string): string | null {
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    return null;
+  }
+  const seg = path.split("/").pop() ?? "";
+  if (seg === "" || !seg.includes(".")) return null;
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg;
+  }
+}
+
 /** 票据签名：密钥=该 bot 的 agent_token（轮换后旧票据自然失效） */
 export function uploadSig(
   agentToken: string,
@@ -173,10 +226,13 @@ export class AssetStore {
     return null;
   }
 
-  /** 落盘并嗅探魔数；非图片/音频抛 RangeError（路由转 415） */
+  /**
+   * 落盘并嗅探魔数。任意字节都收（2026-12-07 起资产只存不解析，类型把关归各发送
+   * 入口：send_media 只收图/音，send_file 任意类型）；嗅探得出的 mime 只作回执与
+   * send_media 分类依据，嗅不出记 application/octet-stream。空体由路由层拒收。
+   */
   save(assetId: string, buf: Buffer): { mime: string; size: number } {
-    const mime = sniffAssetMime(buf);
-    if (mime === null) throw new RangeError("not an image or audio");
+    const mime = sniffAssetMime(buf) ?? "application/octet-stream";
     writeFileSync(join(this.dir, assetId), buf);
     return { mime, size: buf.length };
   }

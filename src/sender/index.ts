@@ -28,7 +28,7 @@ import type {
   UploadMediaWire,
 } from "@qsense/connector-sdk";
 import type { BotRegistry } from "../bots";
-import { sniffPathMime } from "../assets";
+import { fileNameFromUrl, sanitizeFileName, sniffPathMime } from "../assets";
 import { t } from "../i18n";
 import type { Logger } from "../utils/logger";
 import type { DB } from "../store/db";
@@ -63,8 +63,9 @@ export interface SendResult {
   detail?: string;
 }
 
-/** 富媒体类别（本项目域层词汇）：image=图片(file_type=1)；voice=语音(file_type=3) */
-export type MediaKind = "image" | "voice";
+/** 富媒体类别（本项目域层词汇）：image=图片(file_type=1)；voice=语音(file_type=3)；
+ *  file=文件附件(file_type=4)——任意类型、带文件名（send_file 入口） */
+export type MediaKind = "image" | "voice" | "file";
 
 /** 富媒体来源（传输自足：MCP 服务可能与智能体不同机，不收智能体侧本地路径；
  * "file" 为服务端资产（DATA_DIR/assets，经 request_upload 票据上传），跨机安全）。
@@ -78,12 +79,23 @@ export interface OutgoingMedia {
   label: string;
 }
 
-/** 来源 → 富媒体类别：
- * file 源按魔数嗅探（audio/* → 语音，图片魔数/未知 → 图片）；b64 仅 data:image/* → 图片；
- * url 无字节可嗅，按扩展名映射（.mp3/.wav/.silk → 语音） */
+/** 回复/主动共用的媒体载荷：handle=官方转存句柄（file_info），label=补记占位符标签；
+ *  fileName=附件文件名（仅 file 类别：补记 content 用） */
+export interface OutgoingMedia {
+  kind: MediaKind;
+  handle: string;
+  label: string;
+  fileName?: string;
+}
+
+/** 来源 → 富媒体类别（send_media 的二分类，2026-10/11 真机验证，勿改）：
+ *  file 源按魔数嗅探（audio/* → 语音，图片魔数 → 图片；两者皆非 → 拒绝并指向 send_file）；
+ *  b64 仅 data:image/* → 图片；url 无字节可嗅，按扩展名映射（.mp3/.wav/.silk → 语音） */
 function mediaTypeOf(src: MediaSource): MediaKind {
   if (src.kind === "file") {
-    return sniffPathMime(src.path)?.startsWith("audio/") ? "voice" : "image";
+    const mime = sniffPathMime(src.path);
+    if (mime === null) throw new Error(t("send_media_kind_unsupported"));
+    return mime.startsWith("audio/") ? "voice" : "image";
   }
   if (src.kind === "url" && /\.(mp3|wav|silk)([?#]|$)/i.test(src.url)) {
     return "voice";
@@ -93,7 +105,17 @@ function mediaTypeOf(src: MediaSource): MediaKind {
 
 /** 类别 → 补记占位符标签（与读取层附件占位符约定一致） */
 function labelOf(mediaType: MediaKind): string {
-  return mediaType === "voice" ? "语音" : "图片";
+  return mediaType === "voice" ? "语音" : mediaType === "file" ? "文件" : "图片";
+}
+
+/** 媒体消息的补记 content（reply / proactive 共用）：图片/语音 = `![图片]` / `![语音]`
+ *  内联占位；文件 = `[文件] <文件名>`（对齐入站文件被引时的占位词汇）；其后接配文 */
+function outgoingContentOf(media: OutgoingMedia, content: string): string {
+  const head =
+    media.kind === "file"
+      ? `[${media.label}] ${media.fileName ?? ""}`.trim()
+      : `![${media.label}]`;
+  return content === "" ? head : `${head} ${content}`;
 }
 
 /** 聊天记录的 AT 禁用（用户裁决 2026-12-02）：卡片内 AT 语义复杂（OneBot 实现间
@@ -383,9 +405,7 @@ export class Sender {
           kind,
           targetId,
           receipt.providerMsgId,
-          media !== undefined
-            ? `![${media.label}]${content === "" ? "" : ` ${content}`}`
-            : content,
+          media !== undefined ? outgoingContentOf(media, content) : content,
         );
         this.log.info("passive sent", {
           kind,
@@ -528,9 +548,7 @@ export class Sender {
         kind,
         targetId,
         receipt.providerMsgId,
-        media !== undefined
-          ? `![${media.label}]${content === "" ? "" : ` ${content}`}`
-          : content,
+        media !== undefined ? outgoingContentOf(media, content) : content,
       );
       this.log.info("proactive sent", {
         kind,
@@ -699,6 +717,56 @@ export class Sender {
     return this.doSendMedia(botId, targetId, src, text, quoteMsgId, kind);
   }
 
+  /** send_file 工具入口：任意类型的文件按附件形态发送（带文件名），通道自动路由
+   *  （与 sendMediaAuto 同款被动优先，可绑定窗内消息但不带引用块——引用只有文本需要，
+   *  2026-12-07 用户裁决：snowluma 的 file 段与 reply 段组合实测不渲染文件）。
+   *  来源只收 asset:<id>（服务端资产）与 http(s) URL——data: 内联不适合文件体量且不带
+   *  文件名。文件名解析：入参 filename → URL 尾段（须带扩展名）→ 都没有则拒
+   *  （资产不保存原文件名）；清洗见 assets.sanitizeFileName。 */
+  async sendFileAuto(
+    botId: string,
+    targetId: string,
+    /** 文件来源：asset:<id>（服务端资产）或 http(s):// URL */
+    fileParam: string,
+    /** 附件文件名（含扩展名）；缺省取 URL 尾段 */
+    filename: string | undefined,
+    /** 可选配文 */
+    text?: string,
+    /** 会话类型（缺省群聊） */
+    kind: "group" | "chat" = "group",
+  ): Promise<SendResult> {
+    this.gate(botId, kind, targetId); // 先门禁：上传同属写路径前置
+    if (this.deps.capsFor?.(botId)?.media.file !== true) {
+      throw new Error(t("send_file_unsupported"));
+    }
+    let src: MediaSource;
+    let fallbackName: string | null = null;
+    if (fileParam.startsWith("asset:")) {
+      const id = fileParam.slice("asset:".length).trim();
+      const p = this.deps.assets?.pathOf(id) ?? null;
+      if (p === null) throw new Error(t("asset_not_found", { id }));
+      src = { kind: "file", path: p };
+    } else {
+      const url = fileParam.trim();
+      if (!/^https?:\/\/\S+$/i.test(url)) throw new Error(t("file_source_invalid"));
+      src = { kind: "url", url };
+      fallbackName = fileNameFromUrl(url);
+    }
+    const given = filename?.trim() ?? "";
+    const fileName = sanitizeFileName(given !== "" ? given : (fallbackName ?? ""));
+    if (fileName === null) throw new Error(t("send_file_name_required"));
+    return this.doSendMedia(
+      botId,
+      targetId,
+      src,
+      text,
+      undefined, // 引用只有文本需要（2026-12-07 用户裁决）：文件恒不带引用块
+      kind,
+      "file",
+      fileName,
+    );
+  }
+
   /** TTS 直发入口（send_media 的 "tts:<文本>" 来源）：合成产物（mp3 字节）已在内存，
    *  即用即弃不落资产区，强制按语音条发送（b64 源默认归类图片，这里显式 override）。 */
   async sendVoiceBytes(
@@ -721,7 +789,9 @@ export class Sender {
     );
   }
 
-  /** sendMediaAuto/sendVoiceBytes 共用尾段：通道判定 → 官方转存（transport.uploadMedia）→ reply/proactive */
+  /** sendMediaAuto/sendVoiceBytes/sendFileAuto 共用尾段：通道判定 → 官方转存
+   *  （transport.uploadMedia）→ reply/proactive。mediaTypeOverride 缺省时按来源分类
+   *  （send_media 的二分类）；fileName 随上传原语下发（file 类别的附件名） */
   private async doSendMedia(
     botId: string,
     targetId: string,
@@ -730,6 +800,7 @@ export class Sender {
     quoteMsgId: string | undefined,
     kind: "group" | "chat",
     mediaTypeOverride?: MediaKind,
+    fileName?: string,
   ): Promise<SendResult> {
     const { bindMsgId, quote } = this.resolveChannel(
       botId,
@@ -748,6 +819,7 @@ export class Sender {
         scope: kind,
         kind: mediaType,
         source: src,
+        ...(fileName !== undefined ? { fileName } : {}),
       });
       handle = up.handle;
     } catch (e) {
@@ -768,6 +840,7 @@ export class Sender {
       kind: mediaType,
       handle,
       label: labelOf(mediaType),
+      ...(fileName !== undefined ? { fileName } : {}),
     };
     if (bindMsgId !== undefined) {
       return this.reply(

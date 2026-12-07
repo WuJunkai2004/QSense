@@ -15,12 +15,13 @@ import type { NetKit } from "./net";
 /** SDK 契约版本：宿主加载插件时用 satisfiesRange(SDK_VERSION, plugin.sdkRange) 校验。
  * 破坏性签名变化必须提升版本，并由三方锁版机制（sdkRange、加载校验、config.toml
  * range）保证宿主与插件兼容。 */
-export const SDK_VERSION = "2.7.0";
+export const SDK_VERSION = "2.8.0";
 
 // ---------------------------------------------------------------------------
-// 基座工具保留名（12）：插件工具不得与之重名（加载即硬失败）。quota 等平台
+// 基座工具保留名（13）：插件工具不得与之重名（加载即硬失败）。quota 等平台
 // 扩展工具由插件声明，跨插件唯一性由 ConnectorRegistry 保证。注册是管理面操作，
-// 经 HTTP POST /register 完成，不占用工具名。
+// 经 HTTP POST /register 完成，不占用工具名。send_file 按平台 caps.media.file
+// 过滤后列出（宿主 mcp 层），但保留名恒占——插件不得以同名声明工具。
 // ---------------------------------------------------------------------------
 
 export const BASE_TOOL_NAMES = [
@@ -34,13 +35,14 @@ export const BASE_TOOL_NAMES = [
   "get_media",
   "send",
   "send_media",
+  "send_file",
   "request_upload",
   "recall",
 ] as const;
 
 export type BaseToolName = (typeof BASE_TOOL_NAMES)[number];
 
-/** 保留名集合（基座 12；插件声明面校验用） */
+/** 保留名集合（基座 13；插件声明面校验用） */
 export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(BASE_TOOL_NAMES);
 
 // ---------------------------------------------------------------------------
@@ -110,6 +112,8 @@ export interface PlatformCaps {
     image: boolean;
     voice: boolean;
     video: boolean;
+    /** 附件形态发送任意类型文件（文件名经 UploadMediaWire.fileName 下发）；
+     *  true 时宿主在 tools/list 列出基座工具 send_file */
     file: boolean;
   };
   /** 支持撤回：false → 基座不出 recall 工具（如微信） */

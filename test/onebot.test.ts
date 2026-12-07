@@ -173,7 +173,7 @@ test("O-2 register 全链路：真 verifyCredential 连假服务端核对通过 
   }
 });
 
-test("O-3 工具面聚合：onebot bot = 基座 12 + send_record（平台扩展工具挂载 + 参数校验冒烟）", async () => {
+test("O-3 工具面聚合：onebot bot = 基座 13（含 send_file）+ send_record（平台扩展工具挂载 + 参数校验冒烟）", async () => {
   const fake = await startVerifyFake(SELF);
   const fx = await startHost({
     prefix: "qsense-onebot-tools-",
@@ -208,11 +208,13 @@ test("O-3 工具面聚合：onebot bot = 基座 12 + send_record（平台扩展�
       "request_upload",
       "search",
       "send",
+      "send_file",
       "send_media",
       "send_record",
     ]);
-    // 模型可见面纪律（硬约束 #7）对平台扩展工具同样生效：描述英文、首行自足且 ≤ 600 字符、正文不折行、入参均有描述
+    // 模型可见面纪律（硬约束 #7）对平台扩展工具与新基座工具同样生效：描述英文、首行自足且 ≤ 600 字符、正文不折行、入参均有描述
     assertToolTextDiscipline(tools.find((x) => x.name === "send_record")!);
+    assertToolTextDiscipline(tools.find((x) => x.name === "send_file")!);
     // 参数校验冒烟：空节点 → zod refine 可操作错误（isError；文案英文）
     const gate = CallToolResultSchema.safeParse(
       await client.callTool({

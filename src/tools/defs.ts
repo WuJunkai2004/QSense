@@ -3,8 +3,10 @@
 //   读取层 get_new/browse/search/get_records/get_media（会话侧别由 id 自动探测，
 //   repo.detectSessionKind）→
 //   信息层 get_info（群信息/群友名册/单聊对象）→
-//   写工具 send/send_media/request_upload/recall（双重门禁）。
-// 基座工具面恒为 12 个；注册、token 轮换、已读水位与整群删除属于管理面，不经 MCP 暴露。
+//   写工具 send/send_media/send_file/request_upload/recall（双重门禁）。
+// 基座工具面 13 个：send_file 仅在平台插件 caps.media.file=true 时进 tools/list
+// （mcp.ts 按 caps 过滤，硬约束 #5「能力即契约」；其余 12 个恒定）；注册、token 轮换、
+// 已读水位与整群删除属于管理面，不经 MCP 暴露。
 // `get_records` 暂保留（记录展开合并进 browse/search 属后续架构调整）。
 // quota 等平台扩展工具由连接器声明，经 ToolRouter 在 MCP 层聚合。
 // 写工具经 Sender 调用官方 API：发送总开关开启且目标群在 allow_groups 内才生效，否则硬拒绝。
@@ -649,7 +651,8 @@ function conversationsOut(
 const ID_DESC =
   "Conversation id: a group id or private-chat id as returned by list_all. Abbreviated and full forms are both accepted.";
 
-/** quote_msg_id 入参说明（send / send_media 共用） */
+/** quote_msg_id 入参说明（send / send_media 共用；send_file 不支持引用——
+ *  snowluma 的 file 段与 reply 段组合实测不渲染文件卡片，2026-12-07 用户裁决） */
 const QUOTE_DESC =
   "Optional. A message of this conversation, by its msg_id; the new message is shown as a reply to it.";
 
@@ -657,7 +660,7 @@ const QUOTE_DESC =
 const MESSAGE_FIELDS =
   "Each message has: msg_id; ts (ISO 8601); author {id, name, self?}, where self is true for messages sent by this bot; content, the text of the message, where ![附件n] stands for the n-th attachment and [聊天记录·N条] for a forwarded chat record of N messages; and, when present, quote_msg {id, msg_id, content} for a reply (the author id, msg_id and first line, up to 50 characters, of the quoted message), mentions [{id, name?}], attachments [{kind, url, filename?, content_type?, width?, height?, size?, duration?}], records_count (forwarded chat record; expand with get_records) and ark (platform card data).";
 
-/** 发送结果 status 词表（send / send_media 共用） */
+/** 发送结果 status 词表（send / send_media / send_file 共用） */
 const SEND_STATUS =
   'status is "sent" when the platform accepted the message and provider_msg_id is its id for it; "replayed" when an identical reply had already been delivered and nothing was sent again; "downgraded" when the message was sent as plain text because the platform rejected its formatting (detail says why); "pending_audit" when the platform accepted the message but holds it for review, so it is not visible yet.';
 
@@ -1204,7 +1207,7 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "send_media",
     description: [
-      `Sends an image or an audio message (delivered as a voice message) to a conversation as this bot, optionally with a caption and as a reply. Media forms and result statuses are described in the rest of this description.`,
+      `Sends an image or an audio message (delivered as a voice message) to a conversation as this bot, optionally with a caption and as a reply; other kinds of files are sent with send_file. Media forms and result statuses are described in the rest of this description.`,
       `"asset:<id>" is a file uploaded through request_upload, classified as audio or image from its file content. An http(s) URL is a publicly reachable file, classified from its extension (.mp3, .wav and .silk are audio, anything else is an image). A data: URL (images only) carries the bytes inside this tool call itself. "tts:<text>" is synthesized speech reading text, at most 1000 characters. Local file paths are not accepted.`,
       `Returns { status, provider_msg_id?, detail? } with the same meanings as in send, where ${SEND_STATUS}`,
       `Every call other than a replay sends a new message. Sent messages are stored in history (see browse, marked author.self = true and shown as ![图片] or ![语音] followed by the caption) and are never returned by get_new.`,
@@ -1286,11 +1289,65 @@ export const TOOLS: ToolDef[] = [
     },
   }),
   defineTool({
+    name: "send_file",
+    description: [
+      `Sends a file of any type to a conversation as this bot, as an attachment that keeps its file name, optionally with a caption. Images and audio sent this way are attachments too; send_media displays an image or sends audio as a voice message. Each call sends a new message. Source forms, result statuses and history behaviour are described in the rest of this description.`,
+      `"asset:<id>" is a file uploaded through request_upload, at most 20 MB; an http(s) URL is a publicly reachable file, whose size limit is set by the platform.`,
+      `Returns { status, provider_msg_id?, detail? } with the same meanings as in send, where ${SEND_STATUS}`,
+      `Every call other than a replay sends a new message. Sent files are stored in history (see browse, marked author.self = true and shown as [文件] followed by the file name and the caption) and are never returned by get_new.`,
+    ].join("\n"),
+    inputSchema: {
+      type: "object",
+      required: ["id", "file"],
+      properties: {
+        id: {
+          type: "string",
+          description: ID_DESC,
+        },
+        file: {
+          type: "string",
+          description:
+            'The file to send: "asset:<id>" (from request_upload) or a publicly reachable http(s) URL. Local file paths and data: URLs are not accepted.',
+        },
+        filename: {
+          type: "string",
+          description:
+            "File name shown with the attachment, including its extension. Defaults to the last path segment of the URL when it has a file extension. Required for an asset, because uploaded assets store no name.",
+        },
+        text: {
+          type: "string",
+          description:
+            "Optional caption sent with the file, up to 5000 characters.",
+        },
+      },
+    },
+    argsSchema: z.object({
+      ...sessionArgs,
+      file: requiredStr("file"),
+      filename: z.string().nullish(),
+      text: z.string().nullish(),
+    }),
+    run: async (args, ctx) => {
+      const sender = requireSender(ctx);
+      const { botId, scopeId, kind } = resolveSession(ctx, args);
+      return sendResultForModel(
+        await sender.sendFileAuto(
+          botId,
+          scopeId,
+          args.file,
+          optStrArg(args.filename),
+          optStrArg(args.text),
+          kind,
+        ),
+      );
+    },
+  }),
+  defineTool({
     name: "request_upload",
     description: [
-      `Issues a one-time ticket for uploading one file (image or audio) to this server, so that its bytes do not pass through the model context; send_media afterwards sends the file as media "asset:<asset_id>". Ticket fields are described in the rest of this description.`,
-      `Returns { upload_url, method, asset_id, expires_in, curl, next }. Upload by sending the raw file bytes in a single PUT request to upload_url; curl is that request as a ready-to-run command with a placeholder for the file path. The ticket is valid for expires_in seconds and can be used once. Accepted files are images (png, jpeg, gif, webp, bmp) and audio (mp3, wav, silk) of at most 20 MB.`,
-      `next gives the media value with which send_media sends the uploaded file. Assets are shared by all bots of this server and kept indefinitely.`,
+      `Issues a one-time ticket for uploading one file of any type to this server, so that its bytes do not pass through the model context; the uploaded file is sent by referencing it as "asset:<asset_id>" with send_file, or with send_media when it is an image or audio. Ticket fields are described in the rest of this description.`,
+      `Returns { upload_url, method, asset_id, expires_in, curl, next }. Upload by sending the raw file bytes in a single PUT request to upload_url; curl is that request as a ready-to-run command with a placeholder for the file path. The ticket is valid for expires_in seconds and can be used once. A file may be at most 20 MB.`,
+      `next shows how the uploaded file is referenced. Assets are shared by all bots of this server and kept indefinitely.`,
     ].join("\n"),
     inputSchema: {
       type: "object",
@@ -1316,7 +1373,7 @@ export const TOOLS: ToolDef[] = [
         asset_id: ticket.assetId,
         expires_in: ticket.expiresInSec,
         curl: ticket.curl,
-        next: `send_media media value: "asset:${ticket.assetId}"`,
+        next: `reference: "asset:${ticket.assetId}" — pass as media to send_media (image or audio), or as file to send_file (any type, with filename)`,
       };
     },
   }),
@@ -1337,7 +1394,7 @@ export const TOOLS: ToolDef[] = [
         msg_id: {
           type: "string",
           description:
-            "The platform message id of the message to delete, as returned in provider_msg_id by send or send_media.",
+            "The platform message id of the message to delete, as returned in provider_msg_id by send, send_media or send_file.",
         },
       },
     },

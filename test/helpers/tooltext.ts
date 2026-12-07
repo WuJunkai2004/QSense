@@ -4,7 +4,7 @@
 //      一起必须让模型能选对工具并做出正确调用——故给一个远低于硬上限的预算；其后各行为正文（按需可见）
 //   2. 禁中途折行：任何一行不得为空、不得有首尾空白（AI 按整行 grep，折行会让跨行短语永远搜不到）
 //   3. 入参均有描述且为单行（Code Mode 把入参描述渲染成签名里的 JSDoc）
-//   4. 英文：剥离连接器渲染进 content 的占位符（![附件n]、[聊天记录·N条]、![图片]、![语音]）之后
+//   4. 英文：剥离连接器渲染进 content 的占位符（![附件n]、[聊天记录·N条]、![图片]、![语音]、[文件]）之后
 //      不得含汉字——占位符是数据不是文案，描述须原样引用
 import assert from "node:assert/strict";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
@@ -22,7 +22,7 @@ const ToolPropsSchema = z.record(
 );
 
 /** 允许出现在英文描述里的汉字：连接器渲染进 content 的占位符 */
-const CONTENT_PLACEHOLDERS = /!\[附件n\]|\[聊天记录·N条\]|!\[图片\]|!\[语音\]/g;
+const CONTENT_PLACEHOLDERS = /!\[附件n\]|\[聊天记录·N条\]|!\[图片\]|!\[语音\]|\[文件\]/g;
 
 function assertEnglish(text: string, where: string): void {
   assert.equal(

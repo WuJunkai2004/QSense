@@ -20,6 +20,7 @@ import {
   type ConnectorRegistry,
   type HostApi,
   type BotConfigSnapshot,
+  type PlatformCaps,
 } from "@qsense/connector-sdk";
 import type { BotRegistry } from "../bots";
 import type { Logger } from "../utils/logger";
@@ -42,7 +43,7 @@ export interface McpDeps {
    * 默认 8 足以覆盖单用户场景并防止过载。 */
   maxConcurrent?: number;
   version: string;
-  /** 平台插件声明面注册表：扩展工具经 ToolRouter 聚合；缺省=仅基座 12 */
+  /** 平台插件声明面注册表：扩展工具经 ToolRouter 聚合；缺省=仅基座 13（send_file 仍按 caps 过滤） */
   plugins?: ConnectorRegistry;
   /** 插件工具上下面解析（host+config 按 bot）；缺省=插件工具不可用 */
   pluginContext?: (
@@ -115,19 +116,42 @@ export function createMcpHandler(
   }
   const sessions = new Map<string, Session>();
 
-  // 工具路由：基座 12（保留名）+ 该 bot
+  // 工具路由：基座 13（保留名）+ 该 bot
   // 平台的插件声明扩展。同一服务多平台 bot 并存时，每个 bot 的工具面只含本平台
   // 扩展工具（Telegram bot 看不到 QQ 的 quota——平台语义隔离是工具面结构性的，
   // 不靠调用时报错兜底）。bot 的 platform 不可变（bots 表），会话期内路由表稳定。
   // 插件工具调用经 callPluginTool（错误规范化 + 与基座一致的并发闸/鉴权管线——
   // 顶部的 active 闸对两类工具同等生效）。
+  //
+  // 能力过滤（「能力即契约」，硬约束 #5/#7 的首个落地，2026-12-07）：基座里只有
+  // send_file 有平台门槛——平台插件 caps.media.file 不为 true 时不进 tools/list，
+  // 「可用名单」文案同步收窄。过滤只作用于可见面；直接调用照常路由到基座实现，
+  // 由发送器按 caps 报可操作错误（单一权威在 Sender）。插件工具（quota/send_record）
+  // 不在此过滤——它们本就只注册在对应平台。其余基座工具四平台恒真，恒列出；
+  // 按发送开关与 caps.recall 过滤待做（AGENTS.md 硬约束 #5）。
   const baseByName = new Map(TOOLS.map((tool) => [tool.name, tool]));
-  const routerForSession = (botId: string): { router: ToolRouter; platform: string | null } => {
+  const baseToolGates = new Map<
+    string,
+    (caps: PlatformCaps | undefined) => boolean
+  >([["send_file", (caps) => caps?.media.file === true]]);
+  const listedNames = (
+    router: ToolRouter,
+    caps: PlatformCaps | undefined,
+  ): string[] =>
+    router.names().filter((name) => {
+      const gate = baseToolGates.get(name);
+      return gate === undefined || gate(caps);
+    });
+  const routerForSession = (botId: string): {
+    router: ToolRouter;
+    platform: string | null;
+    names: string[];
+  } => {
     const router = new ToolRouter(BASE_TOOL_NAMES);
     const platform = deps.bots?.platformOf(botId) ?? null;
     const plugin = platform !== null ? deps.plugins?.get(platform) : undefined;
     if (plugin !== undefined) router.registerPlugin(plugin);
-    return { router, platform };
+    return { router, platform, names: listedNames(router, plugin?.caps) };
   };
 
   const createContext = (session: Session) => ({
@@ -149,9 +173,9 @@ export function createMcpHandler(
       { name: "qq-gateway", version },
       { capabilities: { tools: {} } },
     );
-    const { router, platform } = routerForSession(botId);
+    const { router, platform, names } = routerForSession(botId);
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: router.names().map((name) => {
+      tools: names.map((name) => {
         const base = baseByName.get(name);
         if (base !== undefined) {
           return {
@@ -203,7 +227,7 @@ export function createMcpHandler(
                 }
               : {
                   isError: true,
-                  text: `Unknown tool: ${name}. Available: ${router.names().join(", ")}`,
+                  text: `Unknown tool: ${name}. Available: ${names.join(", ")}`,
                 };
         } else if (route.source === "base") {
           // 基座工具经 runTool：JSON 文本跨界（schema 解析在 defineTool 闭包内，

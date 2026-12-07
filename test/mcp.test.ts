@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { type TestDb } from "./helpers/db";
 import {
   closeMcpClient,
@@ -17,11 +18,13 @@ import { assertToolTextDiscipline } from "./helpers/tooltext";
 import {
   ConnectorRegistry,
   type NormalizedAttachment,
+  type UploadMediaWire,
 } from "@qsense/connector-sdk";
 import { createQqConnector } from "@qsense/connector-qq";
 import { createTelegramConnector } from "@qsense/connector-telegram";
 import { createLogger } from "../src/utils/logger";
 import { Sender } from "../src/sender";
+import { AssetStore } from "../src/assets";
 import { Repo } from "../src/store/repo";
 import { ConnectorSupervisor } from "../src/connectors/runtime";
 import { createBotHost, configSnapshotOf } from "../src/connectors/host";
@@ -293,6 +296,8 @@ interface PayloadJson {
   upload_url?: string;
   asset_id?: string;
   curl?: string;
+  /** request_upload / PUT /assets 的引用指引 */
+  next?: string;
   /** quota 工具（QQ 平台扩展）输出 */
   send_enabled?: boolean;
   proactive_sent_today?: number;
@@ -374,7 +379,7 @@ test("M3-1 未带 token / 错 token → 401", async () => {
   }
 });
 
-test("M3-2 listTools = 基座 12 + quota；未开启发送时写工具硬拒绝", async () => {
+test("M3-2 listTools = 基座 12（QQ 暂不列 send_file）+ quota；未开启发送时写工具硬拒绝", async () => {
   const fx = await setupServer();
   let client: Client | null = null;
   try {
@@ -417,7 +422,7 @@ test("M3-10 模型可见面纪律：描述英文、首行自足（≤ 600 字符
   try {
     client = await connectClient(fx.baseUrl, fx.agentToken);
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 13, "基座 12 + quota");
+    assert.equal(tools.length, 13, "基座 12（QQ caps.media.file=false 不列 send_file）+ quota");
     // 基座与平台扩展工具同一规则（helpers/tooltext.ts）
     for (const t of tools) assertToolTextDiscipline(t);
     // 工具结果紧凑 JSON：无换行无缩进（缩进对模型是纯空白 token）；信息量与缩进形态等价
@@ -438,7 +443,7 @@ test("M3-10 模型可见面纪律：描述英文、首行自足（≤ 600 字符
   }
 });
 
-test("跨平台工具过滤（P5）：telegram bot 工具面无 quota，跨平台调用报归属", async () => {
+test("跨平台工具过滤（P5）：telegram bot 工具面无 quota、含 send_file，跨平台调用报归属", async () => {
   const fx = await setupServer({ telegramBot: true });
   let client: Client | null = null;
   try {
@@ -447,18 +452,161 @@ test("跨平台工具过滤（P5）：telegram bot 工具面无 quota，跨平�
     const names = tools.map((t) => t.name).sort();
     assert.equal(
       names.length,
-      12,
-      "telegram bot 工具面 = 基座 12（无平台扩展）",
+      13,
+      "telegram bot 工具面 = 基座 12 + send_file（caps.media.file=true；无平台扩展）",
     );
     assert.ok(
       !names.includes("quota"),
       "quota 是 QQ 平台扩展工具，telegram bot 不可见",
     );
+    assert.ok(
+      names.includes("send_file"),
+      "telegram caps.media.file=true → send_file 在面",
+    );
+    // 模型可见面纪律（硬约束 #7）对新工具同样生效
+    assertToolTextDiscipline(tools.find((t) => t.name === "send_file")!);
     // 跨平台调用 quota → 可操作报错（指出归属平台与本 bot 平台）
     const deniedText = await expectToolError(client, "quota", {}, /belongs to the qq platform/);
     assert.match(deniedText, /telegram/);
     // 未知工具仍报可用名单（本平台过滤后的）
     await expectToolError(client, "no_such_tool", {}, /Unknown tool/);
+  } finally {
+    await closeMcpClient(client);
+    await fx.close();
+  }
+});
+
+test("send_file 按 caps 过滤（能力即契约）：file-capable 平台列出并全链路可发，QQ 平台不列、直呼得可操作错误", async () => {
+  const PDF = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(64, 1)]);
+  const fx = await startHost({
+    prefix: "qqbot-sendfile-",
+    sendEnabled: true,
+    bots: [
+      { credentials: { appid: "10001", secret: "s" }, name: "t", allowGroups: [GROUP] },
+      { platform: "telegram", credentials: { id: "9167497677", token: "dummy-tg-token" }, name: "柔嘉" },
+    ],
+    seed: [
+      {
+        botId: "9167497677",
+        scope: "chat" as const,
+        scopeId: "777",
+        msgId: "TG1",
+        authorOpenid: "777",
+        authorName: "对方",
+        ts: Date.now() - 60_000,
+        text: "发个文件",
+        content: "发个文件",
+      },
+    ],
+    deps: ({ db, repo, registry, dir }) => {
+      const assets = new AssetStore(join(dir, "assets"));
+      const uploads: UploadMediaWire[] = [];
+      const sender = new Sender({
+        log: createLogger("error"),
+        repo,
+        bots: registry,
+        assets,
+        transportFor: () => ({
+          proactive: async () => ({ providerMsgId: "PROV_F" }),
+          recall: async () => undefined,
+          uploadMedia: async (wire) => {
+            uploads.push(wire);
+            return { handle: `H_${uploads.length}` };
+          },
+        }),
+        capsFor: (botId) =>
+          botId === "9167497677"
+            ? {
+                scopes: ["chat"],
+                media: { image: true, voice: true, video: true, file: true },
+                recall: true,
+                passiveWindow: false,
+                quota: false,
+                proactiveOptIn: false,
+              }
+            : {
+                scopes: ["group", "c2c"],
+                media: { image: true, voice: true, video: false, file: false },
+                recall: true,
+                passiveWindow: true,
+                quota: true,
+                proactiveOptIn: true,
+              },
+      });
+      const plugins = new ConnectorRegistry();
+      plugins.register(createQqConnector({ log: createLogger("error") }));
+      plugins.register(createTelegramConnector({ log: createLogger("error") }));
+      const connectors: ConnectorSupervisor = {
+        plugins,
+        addBot: () => undefined,
+        removeBot: () => undefined,
+        hostFor: (botId: string) =>
+          createBotHost({
+            log: createLogger("error"),
+            db,
+            platform: "qq",
+            botId,
+            ingest: () => undefined,
+            onStatus: () => undefined,
+            sendRecord: async () => {
+              throw new Error("测试台架不提供 sendRecord 编排。");
+            },
+          }),
+        configOf: (botId: string) => configSnapshotOf(repo, registry, botId),
+      };
+      return { sender, assets, connectors };
+    },
+  });
+  let client: Client | null = null;
+  try {
+    // QQ bot（caps.media.file=false）：不列 send_file；直呼由发送器报可操作错误；可用名单收窄
+    client = await connectClient(fx.baseUrl, fx.agentTokens["10001"]!);
+    const qq = await client.listTools();
+    const qqNames = qq.tools.map((t) => t.name).sort();
+    assert.ok(!qqNames.includes("send_file"), "QQ caps.media.file=false 不列 send_file");
+    await expectToolError(
+      client,
+      "send_file",
+      { id: GROUP, file: "https://example.com/a.pdf", filename: "a.pdf" },
+      /不支持以文件附件形态发送文件/,
+    );
+    const notFound = await expectToolError(client, "no_such_tool", {}, /Unknown tool/);
+    assert.ok(!notFound.includes("send_file"), "可用名单收窄不含 send_file");
+    await closeMcpClient(client);
+
+    // telegram bot（caps.media.file=true）：列出 send_file；request_upload → PUT → send_file 全链路
+    client = await connectClient(fx.baseUrl, fx.agentTokens["9167497677"]!);
+    const tg = await client.listTools();
+    assert.ok(
+      tg.tools.some((t) => t.name === "send_file"),
+      "telegram caps.media.file=true 列出 send_file",
+    );
+    const up = await callPayload(client, "request_upload", {});
+    assert.match(String(up.next), /send_file/);
+    // 先消费种子消息（拉取即已读），发送后 get_new 应为 0（自发补记不进增量层）
+    const pre = await callPayload(client, "get_new", { id: "777" });
+    assert.equal(pre.count, 1);
+    const put = await fetch(String(up.upload_url), {
+      method: "PUT",
+      headers: { "content-type": "application/octet-stream" },
+      body: new Uint8Array(PDF),
+    });
+    assert.equal(put.status, 200, "直传任意类型字节应落盘");
+    const r = await callPayload(client, "send_file", {
+      id: "777",
+      file: `asset:${up.asset_id}`,
+      filename: "报告.pdf",
+      text: "季度材料",
+    });
+    assert.equal(r.status, "sent");
+    assert.equal(r.provider_msg_id, "PROV_F");
+    // browse 回读：补记 [文件] 文件名 + 配文，author.self=true，且不进 get_new
+    const br = await callPayload(client, "browse", { id: "777" });
+    const last = br.messages?.at(-1);
+    assert.equal(last?.content, "[文件] 报告.pdf 季度材料");
+    assert.equal(last?.author.self, true);
+    const news = await callPayload(client, "get_new", { id: "777" });
+    assert.equal(news.count, 0, "自发补记不进增量层（防回声）");
   } finally {
     await closeMcpClient(client);
     await fx.close();

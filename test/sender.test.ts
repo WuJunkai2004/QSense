@@ -1200,6 +1200,135 @@ test("M10 sendMediaAuto 语音：.mp3 URL → file_type=3 类别，补记 ![语�
   }
 });
 
+// —— send_file（2026-12-07）：任意类型文件按附件形态发送（sendFileAuto） ——
+
+/** send_file 台架 caps（平台声明 file 发送能力） */
+const FILE_CAPS: PlatformCaps = {
+  scopes: ["group", "chat"],
+  media: { image: true, voice: true, video: false, file: true },
+  recall: true,
+  passiveWindow: true,
+  quota: false,
+  proactiveOptIn: true,
+};
+
+/** 与 makeSender 同款，但注入 capsFor（send_file 的平台门槛按 caps 判定） */
+function makeFileSender(
+  fx: ReturnType<typeof setupDb>,
+  mock: ReturnType<typeof makeNetMock>,
+  caps: PlatformCaps | undefined,
+): Sender {
+  return new Sender({
+    log: createLogger("error"),
+    repo: fx.repo,
+    bots: fx.registry,
+    transportFor: () => mock.mock,
+    sendErrorFor: () => qqSendError,
+    ...(caps !== undefined ? { capsFor: () => caps } : {}),
+  });
+}
+
+test("M-F1 sendFileAuto：URL 源附件（尾段兜底名/入参清洗/无绑走主动且不带引用块）；caps 未声明或 file=false 拒绝；来源与文件名非法拒绝", async () => {
+  const fx = setupDb();
+  try {
+    // 场景1：窗内被动；filename 缺省取 URL 尾段；补记 [文件] 文件名 + 配文
+    seedInbound(fx.repo, "M_F", 60_000);
+    const m1 = makeNetMock();
+    const r1 = await makeFileSender(fx, m1, FILE_CAPS).sendFileAuto(
+      BOT,
+      GROUP,
+      "https://example.com/docs/report.pdf",
+      undefined,
+      "季度报告",
+    );
+    assert.equal(r1.channel, "passive");
+    assert.equal(m1.uploads.length, 1);
+    assert.equal(m1.uploads[0]!.kind, "file");
+    assert.equal(
+      m1.uploads[0]!.fileName,
+      "report.pdf",
+      "URL 尾段（带扩展名）兜底文件名",
+    );
+    assert.deepEqual(m1.uploads[0]!.source, {
+      kind: "url",
+      url: "https://example.com/docs/report.pdf",
+    });
+    assert.equal(m1.replies[0]!.media?.kind, "file");
+    const latest = fx.repo.browseLatest(BOT, "group", GROUP, 1)[0]!;
+    assert.equal(latest.direction, 1);
+    assert.equal(latest.content, "[文件] report.pdf 季度报告");
+
+    // 场景2：入参 filename 优先并清洗（basename + 非法字符下划线）
+    const m2 = makeNetMock();
+    await makeFileSender(fx, m2, FILE_CAPS).sendFileAuto(
+      BOT,
+      GROUP,
+      "https://example.com/dl?id=7",
+      "..\\..\\报告<v1>.PDF",
+    );
+    assert.equal(m2.uploads[0]!.fileName, "报告_v1_.PDF");
+
+    // 场景3：全新 fixture 无窗内消息 → 主动通道；文件恒不带引用块（引用只有文本需要，
+    // 2026-12-07 用户裁决——snowluma 的 file 段与 reply 段组合不渲染文件卡片）
+    const fx3 = setupDb();
+    try {
+      const m3 = makeNetMock();
+      const r3 = await makeFileSender(fx3, m3, FILE_CAPS).sendFileAuto(
+        BOT,
+        GROUP,
+        "https://example.com/x.bin",
+        "x.bin",
+      );
+      assert.equal(r3.channel, "proactive");
+      assert.equal(m3.proactives[0]!.quoteMsgId, undefined, "文件不带引用块");
+      assert.equal(m3.proactives[0]!.media?.kind, "file");
+    } finally {
+      fx3.close();
+    }
+
+    // 场景4：caps 未声明（undefined）/ file=false → 拒绝，零上传零发送
+    const m4 = makeNetMock();
+    const noFileCaps: PlatformCaps = {
+      ...FILE_CAPS,
+      media: { ...FILE_CAPS.media, file: false },
+    };
+    for (const caps of [undefined, noFileCaps]) {
+      await assert.rejects(
+        () =>
+          makeFileSender(fx, m4, caps).sendFileAuto(
+            BOT,
+            GROUP,
+            "https://example.com/a.pdf",
+            "a.pdf",
+          ),
+        /不支持以文件附件形态发送/,
+      );
+    }
+    assert.equal(m4.uploads.length, 0);
+    assert.equal(m4.sentCount(), 0);
+
+    // 场景5：来源非法（本地路径 / data:）/ 无文件名候选 → 拒绝
+    const m5 = makeNetMock();
+    const s5 = makeFileSender(fx, m5, FILE_CAPS);
+    await assert.rejects(
+      () => s5.sendFileAuto(BOT, GROUP, "C:\\tmp\\a.pdf", undefined),
+      /file 参数格式不支持/,
+    );
+    await assert.rejects(
+      () => s5.sendFileAuto(BOT, GROUP, "data:application/pdf;base64,AAAA", "a.pdf"),
+      /file 参数格式不支持/,
+    );
+    await assert.rejects(
+      () => s5.sendFileAuto(BOT, GROUP, "https://example.com/dl?id=7", undefined),
+      /文件名/,
+    );
+    assert.equal(m5.uploads.length, 0);
+    assert.equal(m5.sentCount(), 0);
+  } finally {
+    fx.close();
+  }
+});
+
 // —— 单聊（c2c）发送面：被动窗 60 分钟/4 次、opt-in 门禁、补记与撤回 ——
 
 const C2C_USER = "C2C_USER_OPENID";

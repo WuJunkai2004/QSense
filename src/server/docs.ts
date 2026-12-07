@@ -50,7 +50,7 @@ Quick index only: the full calling contract lives in the pages linked below, eac
 
 ## API reference
 
-- [MCP tool surface](llms/mcp.md): endpoints and the two-token auth model; the 12 base tools (\`list_all\` / \`get_new\` / \`send\` / …) plus per-platform extension tools; conversation-id prefix abbreviations.
+- [MCP tool surface](llms/mcp.md): endpoints and the two-token auth model; the 13 base tools (\`list_all\` / \`get_new\` / \`send\` / …; \`send_file\` is listed only where the platform connector declares file sending) plus per-platform extension tools; conversation-id prefix abbreviations.
 - [POST /wait — long-poll event wake-up](llms/wait.md): architecture contract, filter predicates, response shape, errors, keep-alive, curl recipes, host integration patterns.
 - [POST /register — machine registration](llms/register.md): headless bot registration, per-platform credential shapes, one-time agent_token, curl.
 ${platformSection}`;
@@ -78,13 +78,13 @@ export function buildMcpDoc(): string {
 
 ## Tools
 
-Every bot exposes the same 12 base tools via \`tools/list\`. Each tool carries its own detailed guidance in its description — that description is the authority; this is only the map:
+Every bot exposes the same 13 base tools via \`tools/list\` (\`send_file\` only where the platform connector declares file sending). Each tool carries its own detailed guidance in its description — that description is the authority; this is only the map:
 
 - **Read**: \`list_all\` (all conversations with unread counts, newest first), \`list_new\` (conversations with unread > 0), \`get_info\` (group roster / peer profile), \`get_new\` (incremental fetch; **pull marks read** — the server advances a per-conversation watermark, so repeated calls never re-fetch), \`browse\` (timeline, optionally anchored around a message), \`search\` (full-text search, Chinese-friendly), \`get_records\` (expand a merged-forward chat record into its sub-messages), \`get_media\` (fetch an image attachment as an MCP image block for multimodal models).
-- **Write** (disabled by default; dual gate = master switch + per-bot group whitelist, both managed in the WebUI; unauthorized calls are hard-rejected): \`send\`, \`send_media\`, \`request_upload\` (negotiates a one-time upload ticket so file bytes are uploaded directly to the server and never enter the model context), \`recall\`.
-- **Platform extensions** are declared by connector plugins: QQ adds \`quota\` (QQ bots = 13 tools; Telegram / WeChat bots = 12). Calling an extension that does not belong to your bot's platform returns an actionable error naming the owning platform. Per-platform pages live under \`llms/platforms/{id}.md\` (indexed in \`/llms.txt\` → Platform notes).
+- **Write** (disabled by default; dual gate = master switch + per-bot group whitelist, both managed in the WebUI; unauthorized calls are hard-rejected): \`send\`, \`send_media\` (an image, or audio as a voice message), \`send_file\` (a file of any type as an attachment that keeps its file name), \`request_upload\` (negotiates a one-time upload ticket so file bytes of any type are uploaded directly to the server and never enter the model context), \`recall\`.
+- **Platform extensions** are declared by connector plugins: QQ adds \`quota\` (QQ bots = 13 tools; QQ does not list \`send_file\` yet), OneBot adds \`send_record\` (OneBot bots = 14); Telegram / WeChat bots = 13 including \`send_file\`. Calling an extension that does not belong to your bot's platform returns an actionable error naming the owning platform. Per-platform pages live under \`llms/platforms/{id}.md\` (indexed in \`/llms.txt\` → Platform notes).
 - Conversation ids: tool outputs use **unique even-length prefix abbreviations** of user/group ids (unique across all ids known to this bot); tool inputs accept both the abbreviation and the full id — the server resolves them automatically. An ambiguous abbreviation is rejected with a 400 that lists the candidates.
-- \`/wait\` is not part of the MCP tool surface and does not count toward the 12 + platform-extension tool list.
+- \`/wait\` is not part of the MCP tool surface and does not count toward the 13 + platform-extension tool list.
 `;
 }
 
