@@ -379,7 +379,7 @@ test("M3-1 未带 token / 错 token → 401", async () => {
   }
 });
 
-test("M3-2 listTools = 基座 12（QQ 暂不列 send_file）+ quota；未开启发送时写工具硬拒绝", async () => {
+test("M3-2 listTools = 基座 13（QQ 已列 send_file）+ quota；未开启发送时写工具硬拒绝", async () => {
   const fx = await setupServer();
   let client: Client | null = null;
   try {
@@ -399,6 +399,7 @@ test("M3-2 listTools = 基座 12（QQ 暂不列 send_file）+ quota；未开启�
       "request_upload",
       "search",
       "send",
+      "send_file",
       "send_media",
     ]);
     // 双重门禁未开（发送开关缺省关）→ 写工具硬拒绝且不炸
@@ -422,7 +423,7 @@ test("M3-10 模型可见面纪律：描述英文、首行自足（≤ 600 字符
   try {
     client = await connectClient(fx.baseUrl, fx.agentToken);
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 13, "基座 12（QQ caps.media.file=false 不列 send_file）+ quota");
+    assert.equal(tools.length, 14, "基座 13（QQ caps.media.file=true 已列 send_file）+ quota");
     // 基座与平台扩展工具同一规则（helpers/tooltext.ts）
     for (const t of tools) assertToolTextDiscipline(t);
     // 工具结果紧凑 JSON：无换行无缩进（缩进对模型是纯空白 token）；信息量与缩进形态等价
@@ -476,7 +477,7 @@ test("跨平台工具过滤（P5）：telegram bot 工具面无 quota、含 send
   }
 });
 
-test("send_file 按 caps 过滤（能力即契约）：file-capable 平台列出并全链路可发，QQ 平台不列、直呼得可操作错误", async () => {
+test("send_file 按 caps 过滤（能力即契约）：非 file-capable 平台不列、直呼得可操作错误、可用名单收窄；file-capable 平台列出并全链路可发", async () => {
   const PDF = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(64, 1)]);
   const fx = await startHost({
     prefix: "qqbot-sendfile-",
@@ -534,7 +535,29 @@ test("send_file 按 caps 过滤（能力即契约）：file-capable 平台列出
               },
       });
       const plugins = new ConnectorRegistry();
-      plugins.register(createQqConnector({ log: createLogger("error") }));
+      // QQ 槽位用假件（caps.media.file=false）：真实 QQ 插件已翻 true，「列出 send_file」
+      // 的正相由 M3-2/M3-10 覆盖；本用例专守 caps=false 反相（不列 + 名单收窄 + 直呼报错）
+      plugins.register({
+        id: "qq",
+        sdkRange: "^2.6.0",
+        title: "QQ（测试假件）",
+        caps: {
+          scopes: ["group", "c2c"],
+          media: { image: true, voice: true, video: false, file: false },
+          recall: true,
+          passiveWindow: true,
+          quota: false,
+          proactiveOptIn: false,
+        },
+        credentialSchema: {
+          type: "object",
+          required: ["appid", "secret"],
+          properties: { appid: { type: "string" }, secret: { type: "string" } },
+        },
+        credentialSecrets: ["secret"],
+        normalize: () => null,
+        create: () => ({ start: async () => {}, stop: () => {}, net: {} }),
+      });
       plugins.register(createTelegramConnector({ log: createLogger("error") }));
       const connectors: ConnectorSupervisor = {
         plugins,
@@ -559,11 +582,11 @@ test("send_file 按 caps 过滤（能力即契约）：file-capable 平台列出
   });
   let client: Client | null = null;
   try {
-    // QQ bot（caps.media.file=false）：不列 send_file；直呼由发送器报可操作错误；可用名单收窄
+    // QQ bot（假件 caps.media.file=false）：不列 send_file；直呼由发送器报可操作错误；可用名单收窄
     client = await connectClient(fx.baseUrl, fx.agentTokens["10001"]!);
     const qq = await client.listTools();
     const qqNames = qq.tools.map((t) => t.name).sort();
-    assert.ok(!qqNames.includes("send_file"), "QQ caps.media.file=false 不列 send_file");
+    assert.ok(!qqNames.includes("send_file"), "caps.media.file=false 不列 send_file");
     await expectToolError(
       client,
       "send_file",
