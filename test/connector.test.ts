@@ -436,6 +436,46 @@ test("net 媒体：uploadMedia 加密直传 → 无状态句柄 → 配文与图
   );
 });
 
+test("net 文件（send_file，2026-12-07）：kind=file 强制 file_item（图片字节也不内联）+ file_name 透传", async () => {
+  const fx = createTestHost();
+  const fake = fakeApi();
+  const kit = new FakeNetKit();
+  kit.on("https://cdn.example/up", () =>
+    new Response(undefined, { headers: { "x-encrypted-param": "DL-PARAM" } }),
+  );
+  const inst = createWeixinInstance({
+    ctx: { ...fx.host, net: kit },
+    botId: BOT,
+    api: fake.api,
+    sendMinIntervalMs: 0,
+  });
+  const up = await inst.net.uploadMedia!({
+    botId: BOT,
+    target: USER,
+    scope: "chat",
+    kind: "file",
+    source: { kind: "b64", data: PNG_B64 }, // 图片字节 + file 意图 → 仍落文件附件
+    fileName: "伪装成附件.png",
+  });
+  await inst.net.proactive!({
+    botId: BOT,
+    target: USER,
+    scope: "chat",
+    content: "",
+    media: { kind: "file", handle: up.handle },
+  });
+  const sends = sendsOf(fake);
+  assert.equal(sends.length, 1);
+  const item = sends[0]!.item_list![0]!;
+  assert.equal(item.type, MessageItemType.FILE);
+  assert.equal(item.file_item!.file_name, "伪装成附件.png");
+  // getuploadurl 的 media_type = 3（FILE，见 transport/cdn.ts 协议注释）
+  const req = fake.calls.find((c) => c.method === "getUploadUrl")!.args as {
+    media_type: number;
+  };
+  assert.equal(req.media_type, 3);
+});
+
 test("net 限制与错误：4000 字上限 / 空内容 / 空 target / recall 可操作错误 / 媒体来源失败", async () => {
   const fx = createTestHost();
   const fake = fakeApi();
@@ -629,7 +669,7 @@ test("verifyCredential：凭据 base_url 校验（仅 https；非法回退缺省
   assert.equal(seen.at(-1)!.startsWith("https://ilink-sh.example.qq.com/sub/"), true);
 });
 
-test("插件声明面：caps / credentialSchema / login / 无扩展工具 → 工具面 = 基座 12", () => {
+test("插件声明面：caps / credentialSchema / login / 无扩展工具 → 工具面 = 基座 13", () => {
   const plugin = createWeixinConnector({});
   assert.equal(plugin.id, "weixin");
   assert.deepEqual(plugin.caps, {

@@ -498,7 +498,9 @@ export function createWeixinInstance(deps: WeixinInstanceDeps): ConnectorInstanc
         }),
       );
     }
-    const plan = planUpload(mat.buf, mat.name);
+    // 文件名：core 下发的 wire.fileName（send_file 侧已清洗）优先，其次物化来源名；
+    // kind=file（send_file）强制按文件附件规划——图片/视频字节也不内联展示
+    const plan = planUpload(mat.buf, wire.fileName ?? mat.name, wire.kind === "file");
     const up = await uploadMediaToCdn({
       api,
       buf: mat.buf,

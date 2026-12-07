@@ -386,6 +386,24 @@ test("sniffOutbound / planUpload：图/视频/音频降级文件/未知；文件
   assert.equal(sanitizeFileName(undefined), undefined);
 });
 
+test("planUpload forceFile（send_file，2026-12-07）：图片/视频字节也按文件附件规划，文件名沿用；缺省（send_media）不强制", () => {
+  assert.deepEqual(planUpload(pngBytes(8, 0), "照片.png", true), {
+    kind: "file",
+    mediaType: UploadMediaType.FILE,
+    fileName: "照片.png",
+  });
+  assert.equal(
+    planUpload(Buffer.concat([Buffer.alloc(4), Buffer.from("ftypisom")]), "clip.mp4", true).mediaType,
+    UploadMediaType.FILE,
+  );
+  // 缺省不强制：音频字节仍按文件附件降级（语音条线格式未核实）
+  assert.deepEqual(planUpload(Buffer.from("ID3xxxx"), "song.mp3"), {
+    kind: "file",
+    mediaType: UploadMediaType.FILE,
+    fileName: "song.mp3",
+  });
+});
+
 test("句柄编解码：无状态往返；篡改/前缀错给可操作错误", () => {
   const plan = {
     kind: "image" as const,

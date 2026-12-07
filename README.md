@@ -93,6 +93,7 @@
 7. `need_verifycode`（配对码二次校验）——未出现（当前流程不支持输入，遇之以可操作错误终止）。
 8. `notifystart` / `notifystop` 对失效 token 的应答（有效 token 下探活正常——服务连续收发未触发失效分支）。
 9. token 有效期与 `errcode -14` 失效信号——需长时间运行观察。
+10. `send_file` 文件附件（2026-12-07）：`file_item.file_name` 取 core 下传文件名（此前文件字节也走 FILE 通道但名字是资产 id 兜底的 `file.bin` 形态）——微信客户端的文件卡片名与类型识别待实发确认。
 
 ## 已知限制
 

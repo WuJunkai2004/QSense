@@ -143,18 +143,22 @@ export function sanitizeFileName(raw: string | undefined): string | undefined {
 }
 
 /**
- * 上传规划：按字节魔数定类别与扩展名（wire.kind 只提供 image|voice 粗粒度意图；
- * 语音意图的音频字节按文件附件降级）。
+ * 上传规划：按字节魔数定类别与扩展名。wire.kind 只提供 image|voice|file 粗粒度意图；
+ * 语音意图的音频字节按文件附件降级（语音条线格式未核实）。
+ * forceFile（send_file，2026-12-07）：附件契约按文件形态发出——图片/视频字节也落
+ * file_item（不内联展示），文件名沿用 core 清洗过的 wire.fileName。
  */
 export function planUpload(
   buf: Buffer,
   hintName?: string,
+  forceFile = false,
 ): { kind: OutboundKind; mediaType: number; fileName: string } {
   const s = sniffOutbound(buf);
+  const kind: OutboundKind = forceFile ? "file" : s.kind;
   const mediaType =
-    s.kind === "image"
+    kind === "image"
       ? UploadMediaType.IMAGE
-      : s.kind === "video"
+      : kind === "video"
         ? UploadMediaType.VIDEO
         : UploadMediaType.FILE;
   const hint = sanitizeFileName(hintName);
@@ -163,7 +167,7 @@ export function planUpload(
     hint !== undefined && /\.[A-Za-z0-9]{1,8}$/.test(hint)
       ? hint
       : `${s.mime.startsWith("audio/") ? "audio" : s.kind}${s.ext}`;
-  return { kind: s.kind, mediaType, fileName };
+  return { kind, mediaType, fileName };
 }
 
 function cdnMediaOf(up: CdnUploadResult): {
