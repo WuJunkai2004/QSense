@@ -298,6 +298,66 @@ test("net 媒体：uploadMedia 物化 → sendPhoto multipart → 句柄单次�
   assert.equal(voiceForm.get("voice") !== null, true);
 });
 
+test("net 文件（send_file）：kind=file → sendDocument（字段 document）；wire.fileName 优先、缺省取来源尾段；mime 兜底 octet-stream", async () => {
+  const fx = createTestHost();
+  const kit = new FakeNetKit();
+  kit.on(botUrl("sendDocument"), () => jsonResponse({ ok: true, result: { message_id: 904 } }));
+  kit.file("https://cdn.example/reports/q4.pdf", Buffer.from("%PDF-1.4 fake"));
+  const inst = makeInstance(kit, fx);
+  const up = await inst.net.uploadMedia!({
+    botId: BOT,
+    target: "-100999",
+    scope: "group",
+    kind: "file",
+    source: { kind: "url", url: "https://cdn.example/reports/q4.pdf" },
+    fileName: "Q4.pdf",
+  });
+  await inst.net.proactive!({
+    botId: BOT,
+    target: "-100999",
+    scope: "group",
+    content: "收好",
+    media: { kind: "file", handle: up.handle },
+  });
+  const reqs = kit.requests.filter((r) => r.url === botUrl("sendDocument"));
+  assert.equal(reqs.length, 1);
+  const form = reqs[0]!.body as FormData;
+  assert.equal(form.get("caption"), "收好");
+  assert.equal(form.get("chat_id"), "-100999");
+  const doc = form.get("document") as File;
+  assert.equal(doc.name, "Q4.pdf", "wire.fileName 优先为附件名");
+  assert.equal(doc.type, "application/octet-stream", "不可嗅探字节的 mime 兜底");
+  // 句柄单次使用（与图片/语音同纪律）
+  await assert.rejects(
+    () =>
+      inst.net.proactive!({
+        botId: BOT,
+        target: "-100999",
+        scope: "group",
+        content: "",
+        media: { kind: "file", handle: up.handle },
+      }),
+    /句柄/,
+  );
+  // 无 wire.fileName → 来源尾段兜底
+  const up2 = await inst.net.uploadMedia!({
+    botId: BOT,
+    target: "-100999",
+    scope: "group",
+    kind: "file",
+    source: { kind: "url", url: "https://cdn.example/reports/q4.pdf" },
+  });
+  await inst.net.proactive!({
+    botId: BOT,
+    target: "-100999",
+    scope: "group",
+    content: "",
+    media: { kind: "file", handle: up2.handle },
+  });
+  const form2 = kit.requests.filter((r) => r.url === botUrl("sendDocument"))[1]!.body as FormData;
+  assert.equal((form2.get("document") as File).name, "q4.pdf", "缺省取 URL 尾段为附件名");
+});
+
 test("net.recall：deleteMessage 数字 id；上限拒绝（4096 文本/1024 caption）", async () => {
   const fx = createTestHost();
   const kit = new FakeNetKit();

@@ -95,12 +95,23 @@ export function createTelegramInstance(
   }
 
   /** 来源物化（字节进出归 NetKit：下载/解码/读盘；嗅探归 NetKit，兜底按媒体类别） */
-  async function materialize(src: MediaSourceWire, kind: MediaKind): Promise<Materialized> {
+  async function materialize(
+    src: MediaSourceWire,
+    kind: MediaKind,
+    fileName?: string,
+  ): Promise<Materialized> {
     const m = await kit.materialize(src);
+    const fallback =
+      kind === "voice"
+        ? "audio/mpeg"
+        : kind === "file"
+          ? "application/octet-stream"
+          : "image/jpeg";
     return {
       buffer: m.buf,
-      mime: kit.sniffMime(m.buf, kind === "voice" ? "audio/mpeg" : "image/jpeg"),
-      filename: m.name ?? `media-${kit.now()}`,
+      mime: kit.sniffMime(m.buf, fallback),
+      // 文件名：core 下传（send_file 侧已清洗）优先，其次来源名；都没有给时间戳兜底名
+      filename: fileName ?? m.name ?? `media-${kit.now()}`,
       createdAt: kit.now(),
     };
   }
@@ -135,8 +146,20 @@ export function createTelegramInstance(
       if (content.length > 1024) {
         throw new Error(tt("tg_caption_too_long", { len: content.length }));
       }
-      const method = media.kind === "voice" ? "sendVoice" : "sendPhoto";
-      const field = media.kind === "voice" ? "voice" : "photo";
+      // 媒体类别 → 官方方法与 multipart 字段：image→sendPhoto、voice→sendVoice、
+      // file→sendDocument（文档气泡，附件名随 multipart 的 filename）；其余按图片兜底
+      const method =
+        media.kind === "voice"
+          ? "sendVoice"
+          : media.kind === "file"
+            ? "sendDocument"
+            : "sendPhoto";
+      const field =
+        media.kind === "voice"
+          ? "voice"
+          : media.kind === "file"
+            ? "document"
+            : "photo";
       // multipart 复杂字段官方约定 JSON 序列化传递（reply_parameters 为嵌套对象）
       const result = await api.upload(
         method,
@@ -214,7 +237,7 @@ export function createTelegramInstance(
     },
     async uploadMedia(wire: UploadMediaWire) {
       sweepMaterials();
-      const mat = await materialize(wire.source, wire.kind);
+      const mat = await materialize(wire.source, wire.kind, wire.fileName);
       const handle = `tgm-${botId}-${kit.now()}-${(handleSeq += 1)}`;
       materials.set(handle, mat);
       return { handle };
