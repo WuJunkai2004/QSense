@@ -136,13 +136,14 @@ export default function ChatView(props: Props) {
   const isChat = group?.type === "chat";
   const win = isChat ? REPLY_WINDOW.chat : REPLY_WINDOW.group;
   const alias = groupOpenid !== null ? getAlias(groupOpenid) : "";
+  // 标题：备注 > 单聊对方名（服务端 users 权威）> id 前缀。单聊不取 last.author（可能是 bot 自己的名字）。
   const title =
     groupOpenid === null
       ? ""
       : alias !== ""
         ? alias
         : isChat
-          ? (group?.last?.author ?? `用户 ${groupOpenid.slice(0, 12)}…`)
+          ? (group?.peer_name ?? `用户 ${groupOpenid.slice(0, 12)}…`)
           : `群 ${groupOpenid.slice(0, 12)}…`;
   const botGroups =
     boot.bots.find((b) => b.appid === botAppid)?.allow_groups ?? [];

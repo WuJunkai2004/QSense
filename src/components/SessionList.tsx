@@ -61,15 +61,14 @@ export default function SessionList({
         {filtered.map((g) => {
           const isChat = g.type === "chat";
           const alias = getAlias(g.group_openid);
-          // 单聊展示名：备注 > 名册映射名（last.author）> openid 前缀
+          // 展示名：备注 > 单聊对方名（服务端 users 权威）> id 前缀。
+          // 单聊标题绝不取 last.author——最后发言人可能是 bot 自己（自发补记），会错成 bot 名。
           const name =
             alias !== ""
               ? alias
-              : isChat && g.last?.author
-                ? g.last.author
-                : isChat
-                  ? `用户 ${g.group_openid.slice(0, 10)}…`
-                  : `群 ${g.group_openid.slice(0, 10)}…`;
+              : isChat
+                ? (g.peer_name ?? `用户 ${g.group_openid.slice(0, 10)}…`)
+                : `群 ${g.group_openid.slice(0, 10)}…`;
           const allowed = isChat || allowGroups.includes(g.group_openid);
           return (
             <div

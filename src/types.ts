@@ -112,6 +112,8 @@ export interface GroupItem {
   /** 单聊恒 0（无名册） */
   member_count: number;
   updated_at: string | null;
+  /** 单聊对方展示名（服务端 users 表权威）；群聊恒 null */
+  peer_name: string | null;
   last: GroupLast | null;
 }
 
