@@ -622,6 +622,8 @@ export class Repo {
   /**
    * 本机外发消息补记（官方不回推 bot 自发消息，发送成功后调用）。
    * 与接收共用 messages 表；不写成员名册/users（作者是自己）。msg_id 重复=幂等重放，静默忽略。
+   * attachments（2026-12-09 自发媒体回读）：媒体发送时带的附件元数据（来源自足的
+   * asset:/url/data: url），进 attachments_json 供读取层与 get_media 回读。
    * records（聊天记录消息）：拍平子行（ord/depth 由调用方给；发送记录恒 depth=0 平铺）。
    */
   saveOutgoing(p: {
@@ -632,6 +634,7 @@ export class Repo {
     content: string;
     ts: number;
     authorName: string | null;
+    attachments?: Array<NormalizedAttachment>;
     records?: Array<{
       ord: number;
       authorOpenid: string | null;
@@ -654,7 +657,10 @@ export class Repo {
       quote_json: null,
       records_count: p.records?.length ?? 0,
       mentions_json: null,
-      attachments_json: null,
+      attachments_json:
+        p.attachments !== undefined && p.attachments.length > 0
+          ? JSON.stringify(p.attachments)
+          : null,
       ark_json: null,
       raw_json: null,
       direction: 1,

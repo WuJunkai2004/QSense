@@ -45,6 +45,7 @@
 
 import type { BotRegistry } from "../bots";
 import type { Sender, SendResult } from "../sender";
+import { sniffImageMime } from "../assets";
 import { synthesizeSpeech } from "../tts";
 import type { MemberRow, MsgRow, Repo } from "../store/repo";
 import {
@@ -60,6 +61,7 @@ import {
 import { parseJsonWith } from "@qsense/connector-sdk";
 import { z } from "zod";
 import { Buffer } from "node:buffer";
+import { readFileSync } from "node:fs";
 
 /** 图像内容块（MCP content）：多模态客户端会作为真实图像喂给模型 */
 export interface ImageBlock {
@@ -1072,7 +1074,8 @@ export const TOOLS: ToolDef[] = [
   defineTool({
     name: "get_media",
     description: [
-      `Returns one image attachment of a message as an image block that vision-capable models can view directly. Only attachments with an image content type can be returned.`,
+      `Returns one image attachment of a message as an image block that vision-capable models can view directly. Only image attachments can be returned.`,
+      `The image type comes from the attachment's declared MIME type, or is detected from the file bytes when undeclared. Attachments whose URL references a server-side asset (asset:<id>, as stored for media this bot sent) are read from the asset store.`,
       `The result also carries a one-line text with the attachment's file name, pixel dimensions, size and MIME type.`,
     ].join("\n"),
     inputSchema: {
@@ -1112,33 +1115,53 @@ export const TOOLS: ToolDef[] = [
             : `This message has ${atts.length} attachment(s); n must be from 1 to ${atts.length}.`,
         );
       }
-      const mimeType = att.content_type ?? "";
-      if (!mimeType.startsWith("image/")) {
+      const declared = att.content_type ?? "";
+      if (declared !== "" && !declared.startsWith("image/")) {
         throw new ToolError(
-          `Attachment ${n} is not an image (${mimeType === "" ? "unknown type" : mimeType}); only image attachments can be returned.`,
+          `Attachment ${n} is not an image (${declared}); only image attachments can be returned.`,
         );
       }
       if (att.url === "") {
         throw new ToolError(`Attachment ${n} has no URL.`);
       }
-      // 服务端拉官方 CDN（url 来自缓存库，非用户输入，无 SSRF 面）；rkey 有时效，过期给可操作错误
-      let res: Response;
-      try {
-        res = await fetch(att.url, { signal: AbortSignal.timeout(15_000) });
-      } catch (e) {
-        throw new ToolError(
-          `Could not download attachment ${n} (${e instanceof Error ? e.message : String(e)}); its URL may have expired.`,
-        );
+      // 取字节：asset:<id>（自发媒体补记 2026-12-09）走本地资产区直读；其余（http(s)/data:）
+      // 服务端拉取（url 来自缓存库，非用户输入，无 SSRF 面）；rkey/链接有时效，过期给可操作错误
+      let buf: Buffer;
+      if (att.url.startsWith("asset:")) {
+        const path = ctx.assets?.pathOf(att.url.slice("asset:".length).trim()) ?? null;
+        if (path === null) {
+          throw new ToolError(
+            `Attachment ${n} refers to an asset that is no longer on disk (asset files may be cleaned up after sending).`,
+          );
+        }
+        buf = readFileSync(path);
+      } else {
+        let res: Response;
+        try {
+          res = await fetch(att.url, { signal: AbortSignal.timeout(15_000) });
+        } catch (e) {
+          throw new ToolError(
+            `Could not download attachment ${n} (${e instanceof Error ? e.message : String(e)}); its URL may have expired.`,
+          );
+        }
+        if (!res.ok) {
+          throw new ToolError(
+            `Could not download attachment ${n} (HTTP ${res.status}); its URL may have expired.`,
+          );
+        }
+        buf = Buffer.from(await res.arrayBuffer());
       }
-      if (!res.ok) {
-        throw new ToolError(
-          `Could not download attachment ${n} (HTTP ${res.status}); its URL may have expired.`,
-        );
-      }
-      const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length > 10 * 1024 * 1024) {
         throw new ToolError(
           `Attachment ${n} is too large to return (${Math.round(buf.length / 1024 / 1024)} MB; the limit is 10 MB).`,
+        );
+      }
+      // mime：声明优先；缺失（如 URL 源补记无从得知）从字节魔数嗅探兜底
+      const mimeType =
+        declared !== "" ? declared : (sniffImageMime(buf) ?? "");
+      if (!mimeType.startsWith("image/")) {
+        throw new ToolError(
+          `Attachment ${n} is not an image (${mimeType === "" ? "unknown type" : mimeType}); only image attachments can be returned.`,
         );
       }
       const meta = [

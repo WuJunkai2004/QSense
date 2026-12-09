@@ -9,7 +9,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 - **P4 微信 connector 已落地并真机验收（实验性；2026-11-24 收发段全通）**：`packages/connector-weixin`——iLink bot API 长轮询 + 扫码配对 + CDN 加密媒体，零运行时依赖，协议参照 `@tencent-weixin/openclaw-weixin` 2.4.10 解包自研（不用包本体）。配对握手、收发主链路、媒体双链路（入站解密内联 / 出站 CDN 直传）、发送路由 caps 收口均已实测通过。见「分仓拓扑」与「微信 iLink 协议关键事实」。
 - **OneBot v11 connector 已落地并真机验收（2026-12-02 进场当日全通）**：`packages/connector-onebot`——**通用 OneBot v11 标准接口的正向 WS 客户端，平台无关**（用户自运营服务端：SnowLuma / NapCat 等均可接；硬约束 #1 豁免条款，QSense 只连不启任何协议端）。core 零改动进场；MCP 实机收发/媒体/AT/引用全通，见「分仓拓扑」。
 - **B⁺ T6 类型系统改造完成（2026-11-25）**：零 unknown / 零万能字典 / 零 object（audit 三类恒 0），控制反转落地（SDK 工厂闭包 + JSON 文本跨界），SDK_VERSION 2.4.0；设计权威见 `types.md`，纪律见下文「类型系统纪律」。
-- 测试基线 **372/372**（`npm test` = 主仓 + 四个连接器包 test/ 聚合，零真实网络依赖）。改完必跑。
+- 测试基线 **373/373**（`npm test` = 主仓 + 四个连接器包 test/ 聚合，零真实网络依赖）。改完必跑。
 - **模型可见文案重写（2026-12-06）**：基座 12 工具的描述 / 入参描述 / 工具面报错与输出提示全部改为英文事实陈述，工具结果改紧凑 JSON（硬约束 #7）；平台扩展工具（QQ `quota` / OneBot `send_record`）同规则适用，子模块各自提交。**工具面按能力收口**（2026-12-06 定）：tools/list 按发送开关与平台 caps 过滤（关着就不列出写工具、不支持撤回的平台不列出 `recall`）——`send_file` 按 `caps.media.file` 过滤已于 2026-12-07 落地（见硬约束 #5），发送开关与 `caps.recall` 两个维度待做。
 - **文件发送 `send_file`（2026-12-07）**：基座第 13 个工具——任意类型的文件按附件形态发出（带文件名、可配文，不支持引用），与 `send_media`（图片内联 / 语音条）分工；`request_upload` 的资产区放开为任意类型（≤ 20 MB，只存不解析）。core：`Sender.sendFileAuto` + `mcp.ts` 按 `caps.media.file` 过滤 tools/list；连接器：微信透传文件名并强制文件附件、Telegram 加 `sendDocument`、OneBot 零改动（`file` 段既有）、QQ 映射 `file_type=4` + ≥ 5 MB 分片（2026-12-07 四平台真机验收全过：直传/分片、被动/主动、配文、recall；`caps.media.file` 四平台均 true）。SDK_VERSION 2.8.0（additive）。执行清单与验收记录见 `todo.md`。
 
@@ -35,9 +35,10 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
   - `sendAuto` 被动优先自动路由：窗内可绑消息（群 5min/5次、单聊 60min/4次，跳过自发补记行）→ 被动回复免额度免审；否则主动消息过令牌桶 + 每群每日 1000 条记账。返回 `channel: passive|proactive`。
   - msg_seq 幂等：先 INSERT `sends(status=reserved, payload_hash)`，成功置 sent；同 `reply_msg_id+msg_seq` 重放返回首次结果。
   - 媒体发送 `sendMediaAuto`：官方约束一条消息仅一个 media 对象；`media` 收 `asset:<id>`（推荐）/ http(s) URL / data: base64 小图兜底，**不收本地路径**；上传失败不消耗通道额度。
-  - 文件发送 `sendFileAuto`（2026-12-07）：任意类型的文件按**附件**形态发出，`file` 收 `asset:<id>` / http(s) URL（不收 `data:` 与本地路径）；文件名 = 入参 `filename` → URL 尾段（须带扩展名）→ 都没有则拒，经 `sanitizeFileName` 清洗（basename、去控制字符、80 码点且截断不落在扩展名中间）；`caps.media.file !== true` 即拒；补记 content = `[文件] <文件名>` + 配文；**不支持引用**（引用只有文本需要，2026-12-07 用户裁决——snowluma 的 file 段与 reply 段组合实测不渲染文件卡片，已从工具入参移除 `quote_msg_id`）。`sendMediaAuto` 的二分类不变，资产既非图片也非音频时报错并指向 `send_file`。
+  - 文件发送 `sendFileAuto`（2026-12-07）：任意类型的文件按**附件**形态发出，`file` 收 `asset:<id>` / http(s) URL（不收 `data:` 与本地路径）；文件名 = 入参 `filename` → URL 尾段（须带扩展名）→ 都没有则拒，经 `sanitizeFileName` 清洗（basename、去控制字符、80 码点且截断不落在扩展名中间）；`caps.media.file !== true` 即拒；补记 content = `[附件1 <文件名>]` + 配文（2026-12-09 对齐读取层附件编号约定）；**不支持引用**（引用只有文本需要，2026-12-07 用户裁决——snowluma 的 file 段与 reply 段组合实测不渲染文件卡片，已从工具入参移除 `quote_msg_id`）。`sendMediaAuto` 的二分类不变，资产既非图片也非音频时报错并指向 `send_file`。
   - `request_upload` 控制面/数据面分离：一次性 PUT 票据（HMAC 密钥=agent_token，15 分钟时效，落盘即作废），执行环境直传资产区（任意类型、≤ 20 MB、空体拒收；只存不解析——魔数嗅探只产出回执里的 mime 并供 `send_media` 分类；资产不保存原文件名）——字节全程不进模型上下文。
   - bot 自发消息官方不回推 → 发送成功后本地补记（direction=1）：**只进历史层**（browse/search/get_records 标 `author.self=true`）；**不进增量层**（get_new 拉取与 list_new 未读只认 direction=0——自发行不计未读不返回，防「自己刚发的被当新消息」回声，2026-12-05 真机踩过）。
+  - **自发媒体回读（2026-12-09）**：媒体发送（send_media/send_file/TTS 语音）补记时同步落 `attachments_json`——`OutgoingMedia.readback`，url **来源自足**：资产源=`asset:<id>`（资产区持久）、URL 源=原 URL、b64 源=`data:` 内联（即用即弃来源的唯一点位）；content_type/size 尽力而为（file 源魔数嗅探+stat、b64 源魔数嗅探+解码长、url 源留空）。补记 content 对齐读取层占位符约定：图片/语音=`![附件1]`、文件=`[附件1 <文件名>]`（单附件恒 n=1，与 get_media 编号关联）。`get_media` 相应支持 `asset:` 本地直读与**无 content_type 时从字节魔数嗅探**；资产已被清理给可操作报错。四平台同时生效（改在 core 发送器/读取层，连接器零改动）。
   - **群身份不进消息流**：官方 `author.member_role`（owner/admin/member）仍入库（`messages.author_role` / `members.member_role`，WebUI 与 `get_info` 名册用），但 MCP 消息输出的 `author` 只给 `{id,name,self?}`——群身份是「某人在某群」的属性，逐条携带会让模型在不同群之间串味（同一人 A 群群主、B 群管理员），且给消息注入提供虚假授权暗示；要查某群角色走 `get_info`（作用域显式）。
   - 发送错误语义：**先问插件**（connector-qq `qqSendError`：官方码→可操作文案 + 审核 pending + markdown 降级判定），core i18n 只留平台无关兜底。
   - MESSAGE_AUDIT 回填是启发式（定位最早 pending 行）——出现 304023/304024 审核场景时校准。
@@ -155,7 +156,7 @@ QQ / Telegram 官方机器人 + 微信（iLink）→ MCP 网关。本文件是�
 
 ```bash
 npm run build      # tsc --noEmit + esbuild 四构建（改代码后先跑这个）
-npm test           # 372 用例全量（主仓 + 四个连接器包 test/ 聚合）
+npm test           # 373 用例全量（主仓 + 四个连接器包 test/ 聚合）
 npm test --workspace packages/connector-weixin   # 单包独立测试（qq/tg/wx 同）
 node scripts/type-audit.mts   # 类型审计：any/unknown/万能字典/object/as 五类计数（前三类目标恒 0）
 npm start          # 起服务（读 config.toml，自动连官方 WS 网关；默认 127.0.0.1:8787）
@@ -199,6 +200,7 @@ npm run dev        # build + node --watch
 29. **事件次序与重放纪律（至少一次）**：WS RESUME 补发、游标清空重拉、长轮询重投都会重复投递——去重只能靠 `(bot,scope,scopeId,msgId)`，且必须「入库成功才标记」（检查即标记曾造成整批静默丢失）；长轮询驱动「整批摄取完才推进游标」（onItem 抛错 → 游标不动）。回放/重演（`scripts/replay-normalize.mts`、迁移 v8）必须复用插件 `normalize`，不得在脚本里另写解析；会改写状态的效应（开关/审核）按事件到达序单条落地，禁止批量重排。
 30. **Windows bash 下 curl 内联中文必坏编码（2026-12-02 OneBot 注册踩过）**：控制台代码页 CP936 介入，JSON 体里的非 ASCII 字节被转码损坏且不可逆（「酱」→ 两个 U+FFFD 入库）——含非 ASCII 的 body 一律**落 UTF-8 文件后 `--data-binary @file`** 发送；已损坏的数据走 `PATCH /ui/api/bots/:appid` 改名修复，验证用 sqlite `hex(name)`（正确 UTF-8 字节而非乱码字形）。
 31. **Code Mode 内联目录只显示描述首行（2026-12-06 工具描述重写踩过）**：OpenCode `packages/core/src/codemode/catalog.ts` 的 `unpinnedSuffix` 取 `description.split("\n", 1)[0]`（上限 2000 字符）——MCP 工具都是非置顶工具，描述第一处换行之后的内容对模型不可见，且截断无声。曾把描述写成「一段一行」，结果读位置会前移、status 词表、AT 规则这些关键段落全部消失。故描述是「首行自足 + 正文详述」的两层结构（硬约束 #7），回归用例 `test/helpers/tooltext.ts`。同理：Code Mode 会把工具结果里的 JSON 文本解析后重新序列化，入参描述渲染成签名里的 JSDoc——服务端的缩进/折行对它无感，不要对着它的呈现去调线路格式。另：type-audit 按行剥离字符串，跨行模板字面量的正文行会被当代码扫描（描述里的英文 `unknown` 被误计为标注，审计从 0 跳到 1）——模型可见文案一律逐行字面量数组 join。另：edit 工具的 oldString 若带上相邻注释的开头，替换后会把余下注释行接坏（`}` 直接黏上 `（…）：`）——大段替换后必须 read/diff 复查。
+32. **NTQQ 对图片真实性有校验（2026-12-09 自发媒体回读验证误报踩过）**：OneBot（snowluma/NTQQ）发手工伪造 JPEG 头的图片或 8x8 微型 PNG，返回 `highway upload error_code=921 (cmdId=1004)`，与服务器上传通道故障同形——曾误判「发图链路被破坏」，绕过网关裸发 snowluma 复现同错后进一步用真实图片（generate_image 产物）验证即成功，证明链路无损。教训：① 图片类测试一律用真实图片字节（截图/相册/generate_image 产物），不手拼格式头；② `highway 921` 不必然是服务器故障，先换真实素材复测再下结论；③ QQ 官方侧同素材报 850019（不支持该文件格式），两平台症状不同但根因相同。
 
 ## 路线图 / 待办
 

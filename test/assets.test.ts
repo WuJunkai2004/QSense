@@ -172,6 +172,20 @@ test("M4-17 资产闭环：签票→PUT 落盘→send_media asset: 引用（file
     );
     assert.equal(r.channel, "passive");
     assert.equal(r.msg_seq, 1);
+
+    // 自发媒体回读：content ![附件1] 占位 + attachments_json（asset: 源，
+    // content_type/size 来自魔数嗅探与 stat——资产区持久，browse/get_media 可回读）
+    const latest = fx.repo.browseLatest(BOT, "group", GROUP, 1)[0]!;
+    assert.equal(latest.direction, 1);
+    assert.equal(latest.content, "![附件1] 资产引用");
+    assert.deepEqual(JSON.parse(latest.attachments_json!), [
+      {
+        kind: "image",
+        url: `asset:${ticket.assetId}`,
+        content_type: "image/png",
+        size: PNG_BYTES.length,
+      },
+    ]);
   } finally {
     fx.cleanup();
   }
@@ -316,7 +330,7 @@ test("M10 音频魔数嗅探：mp3(ID3/裸帧)/wav/silk 命中，杂讯拒收", 
   assert.equal(sniffAudioMime(PNG_BYTES), null, "图片不是音频");
 });
 
-test("M10 语音资产闭环：PUT 落盘 audio/mpeg → send_media asset: 引用走语音类别，补记 ![语音]", async () => {
+test("M10 语音资产闭环：PUT 落盘 audio/mpeg → send_media asset: 引用走语音类别，补记 ![附件1] + 附件元数据", async () => {
   const fx = setupFx();
   try {
     const ticket = fx.assets.issueTicket(BOT, AGENT_TOKEN, BASE);
@@ -360,7 +374,15 @@ test("M10 语音资产闭环：PUT 落盘 audio/mpeg → send_media asset: 引�
     assert.equal(r.channel, "passive");
     const latest = fx.repo.browseLatest(BOT, "group", GROUP, 1)[0]!;
     assert.equal(latest.direction, 1);
-    assert.equal(latest.content, "![语音] 听听这个");
+    assert.equal(latest.content, "![附件1] 听听这个");
+    assert.deepEqual(JSON.parse(latest.attachments_json!), [
+      {
+        kind: "voice",
+        url: `asset:${ticket.assetId}`,
+        content_type: "audio/mpeg",
+        size: MP3_BYTES.length,
+      },
+    ]);
   } finally {
     fx.cleanup();
   }
@@ -391,7 +413,7 @@ test("M-F2 文件名清洗与 URL 尾段：basename/控制字符/80 码点保留
   assert.equal(fileNameFromUrl("not a url"), null);
 });
 
-test("M-F3 send_file 资产闭环：任意字节落盘 → sendFileAuto 附件发出（kind=file + 文件名 + 补记 [文件]）", async () => {
+test("M-F3 send_file 资产闭环：任意字节落盘 → sendFileAuto 附件发出（kind=file + 文件名 + 补记 [附件1 文件名] + 回读元数据）", async () => {
   const fx = setupFx();
   try {
     const ticket = fx.assets.issueTicket(BOT, AGENT_TOKEN, BASE);
@@ -454,7 +476,16 @@ test("M-F3 send_file 资产闭环：任意字节落盘 → sendFileAuto 附件�
     assert.equal(uploads[0]!.source.kind, "file");
     const latest = fx.repo.browseLatest(BOT, "group", GROUP, 1)[0]!;
     assert.equal(latest.direction, 1);
-    assert.equal(latest.content, "[文件] 手册.pdf 见附件");
+    assert.equal(latest.content, "[附件1 手册.pdf] 见附件");
+    assert.deepEqual(JSON.parse(latest.attachments_json!), [
+      {
+        kind: "file",
+        url: `asset:${ticket.assetId}`,
+        filename: "手册.pdf",
+        content_type: "application/octet-stream",
+        size: PDF.length,
+      },
+    ]);
 
     // 无名资产拒绝（资产不保存原文件名，filename 必填）；拒绝路径零上传
     await assert.rejects(

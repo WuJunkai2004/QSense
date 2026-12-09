@@ -623,10 +623,20 @@ test("send_file 按 caps 过滤（能力即契约）：非 file-capable 平台�
     });
     assert.equal(r.status, "sent");
     assert.equal(r.provider_msg_id, "PROV_F");
-    // browse 回读：补记 [文件] 文件名 + 配文，author.self=true，且不进 get_new
+    // browse 回读：补记 [附件1 文件名] + 配文、附件元数据（asset: 源）可回读，
+    // author.self=true，且不进 get_new
     const br = await callPayload(client, "browse", { id: "777" });
     const last = br.messages?.at(-1);
-    assert.equal(last?.content, "[文件] 报告.pdf 季度材料");
+    assert.equal(last?.content, "[附件1 报告.pdf] 季度材料");
+    assert.deepEqual(last?.attachments, [
+      {
+        kind: "file",
+        url: `asset:${up.asset_id}`,
+        filename: "报告.pdf",
+        content_type: "application/octet-stream",
+        size: PDF.length,
+      },
+    ]);
     assert.equal(last?.author.self, true);
     const news = await callPayload(client, "get_new", { id: "777" });
     assert.equal(news.count, 0, "自发补记不进增量层（防回声）");
@@ -1332,6 +1342,136 @@ test("M3-6b 内联 data:URL 附件：工具输出不回显 base64 载荷（带�
       .get() as { attachments_json: string };
     assert.equal(row.attachments_json.includes(payload), true);
   } finally {
+    await closeMcpClient(client);
+    await fx.close();
+  }
+});
+
+test("M3-6c get_media 资产回读：asset:<id> 附件（自发媒体补记）本地资产区直读；无 content_type 从字节魔数嗅探；资产缺失可操作报错", async () => {
+  let assetsRef: AssetStore | null = null;
+  const fx = await startHost({
+    prefix: "qsense-getmedia-",
+    bots: [
+      { credentials: { appid: "10001", secret: "s" }, name: "t", allowGroups: [GROUP] },
+    ],
+    deps: ({ dir }) => {
+      const store = new AssetStore(join(dir, "assets"));
+      assetsRef = store;
+      return { assets: store };
+    },
+  });
+  let client: Client | null = null;
+  const realFetch = globalThis.fetch;
+  try {
+    const assets = assetsRef!;
+    const PNG_HEAD = Buffer.from(
+      "89504e470d0a1a0a0000000d49484452",
+      "hex",
+    ); // ≥12 字节，嗅探只看魔数
+    const assetId = "ab".repeat(16); // 32 位 hex（AssetStore.pathOf 的合法性口径）
+    assets.save(assetId, PNG_HEAD);
+
+    type FetchInput = Parameters<typeof realFetch>[0];
+    globalThis.fetch = (async (
+      input: FetchInput,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (url.startsWith("https://cdn.example/")) {
+        return new Response(PNG_HEAD, { status: 200 });
+      }
+      return realFetch(input, init);
+    }) as typeof fetch;
+
+    const repo = new Repo(fx.db);
+    // 自发媒体补记形态（资产源）：无 content_type——get_media 从落盘字节嗅探
+    repo.saveMessage({
+      botId: "10001",
+      scope: "group",
+      scopeId: GROUP,
+      msgId: "MD3",
+      authorOpenid: "",
+      authorName: "测试bot",
+      ts: Date.now(),
+      text: "[附件1] 看看",
+      content: "![附件1] 看看",
+      quote: null,
+      records: [],
+      mentions: [],
+      attachments: [{ kind: "image", url: `asset:${assetId}` }],
+      rawJson: "{}",
+    });
+    // URL 源补记形态（同样无 content_type，嗅探兜底）
+    repo.saveMessage({
+      botId: "10001",
+      scope: "group",
+      scopeId: GROUP,
+      msgId: "MD4",
+      authorOpenid: "",
+      authorName: "测试bot",
+      ts: Date.now(),
+      text: "[附件1] 再看看",
+      content: "![附件1] 再看看",
+      quote: null,
+      records: [],
+      mentions: [],
+      attachments: [{ kind: "image", url: "https://cdn.example/plain.png" }],
+      rawJson: "{}",
+    });
+    // 资产已被清理的形态：url 指向不存在的资产 id
+    repo.saveMessage({
+      botId: "10001",
+      scope: "group",
+      scopeId: GROUP,
+      msgId: "MD5",
+      authorOpenid: "",
+      authorName: "测试bot",
+      ts: Date.now(),
+      text: "[附件1] 没了",
+      content: "![附件1] 没了",
+      quote: null,
+      records: [],
+      mentions: [],
+      attachments: [{ kind: "image", url: `asset:${"cd".repeat(16)}` }],
+      rawJson: "{}",
+    });
+
+    client = await connectClient(fx.baseUrl, fx.agentTokens["10001"]!);
+    const grab = async (
+      msgId: string,
+    ): Promise<{
+      isError?: boolean;
+      content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+    }> =>
+      (await client!.callTool({
+        name: "get_media",
+        arguments: { id: GROUP, msg_id: msgId, n: 1 },
+      })) as {
+        isError?: boolean;
+        content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+      };
+
+    // ① 资产回读：本地直读出图，嗅探补 mime，元数据带文件名与体积
+    const byAsset = await grab("MD3");
+    assert.equal(byAsset.isError, undefined);
+    assert.equal(byAsset.content[0]!.type, "image");
+    assert.equal(byAsset.content[0]!.mimeType, "image/png", "嗅探应补出 mime");
+    assert.equal(byAsset.content[0]!.data, PNG_HEAD.toString("base64"));
+
+    // ② URL 源嗅探兜底：无 content_type 也出图
+    const byUrl = await grab("MD4");
+    assert.equal(byUrl.isError, undefined);
+    assert.equal(byUrl.content[0]!.mimeType, "image/png");
+
+    // ③ 资产缺失：可操作报错（指明资产不在盘上）
+    await expectToolError(client, "get_media", { id: GROUP, msg_id: "MD5", n: 1 }, "no longer on disk");
+  } finally {
+    globalThis.fetch = realFetch;
     await closeMcpClient(client);
     await fx.close();
   }

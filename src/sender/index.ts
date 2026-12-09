@@ -11,11 +11,13 @@
 // （发送总开关且目标群在该 bot 白名单），否则硬拒绝，一个包都不发。
 
 import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
 import { z } from "zod";
 import { QS_AT_USER, QS_AT_DETECT_RE, restoreNeutralAt, AttachmentSchema, parseJsonWith } from "@qsense/connector-sdk";
 import type {
   ConnectorNet,
   MediaWire,
+  NormalizedAttachment,
   PlatformCaps,
   ProactiveVerdict,
   ProactiveWire,
@@ -28,7 +30,7 @@ import type {
   UploadMediaWire,
 } from "@qsense/connector-sdk";
 import type { BotRegistry } from "../bots";
-import { fileNameFromUrl, sanitizeFileName, sniffPathMime } from "../assets";
+import { fileNameFromUrl, sanitizeFileName, sniffAudioMime, sniffImageMime, sniffPathMime } from "../assets";
 import { t } from "../i18n";
 import type { Logger } from "../utils/logger";
 import type { DB } from "../store/db";
@@ -72,20 +74,15 @@ export type MediaKind = "image" | "voice" | "file";
  * 与 SDK MediaSourceWire 同形。 */
 export type MediaSource = import("@qsense/connector-sdk").MediaSourceWire;
 
-/** 回复/主动共用的媒体载荷：handle=官方转存句柄（file_info），label=补记占位符标签 */
+/** 回复/主动共用的媒体载荷：handle=官方转存句柄（file_info）；fileName=附件文件名
+ *  （仅 file 类别：补记 content 用）；readback=回读附件（2026-12-09 自发媒体回读：
+ *  补记 attachments_json，url 来源自足——asset:<id> / 源 URL / data: 内联，
+ *  browse 可见、get_media 可取、引用快照可解析） */
 export interface OutgoingMedia {
   kind: MediaKind;
   handle: string;
-  label: string;
-}
-
-/** 回复/主动共用的媒体载荷：handle=官方转存句柄（file_info），label=补记占位符标签；
- *  fileName=附件文件名（仅 file 类别：补记 content 用） */
-export interface OutgoingMedia {
-  kind: MediaKind;
-  handle: string;
-  label: string;
   fileName?: string;
+  readback?: NormalizedAttachment;
 }
 
 /** 来源 → 富媒体类别（send_media 的二分类，2026-10/11 真机验证，勿改）：
@@ -103,19 +100,62 @@ function mediaTypeOf(src: MediaSource): MediaKind {
   return "image";
 }
 
-/** 类别 → 补记占位符标签（与读取层附件占位符约定一致） */
-function labelOf(mediaType: MediaKind): string {
-  return mediaType === "voice" ? "语音" : mediaType === "file" ? "文件" : "图片";
-}
-
-/** 媒体消息的补记 content（reply / proactive 共用）：图片/语音 = `![图片]` / `![语音]`
- *  内联占位；文件 = `[文件] <文件名>`（对齐入站文件被引时的占位词汇）；其后接配文 */
+/** 媒体消息的补记 content（reply / proactive 共用）：单附件恒 n=1——图片/语音 =
+ *  `![附件1]`、文件 = `[附件1 文件名]`（对齐读取层附件占位符约定与 get_media 的
+ *  ![附件n] 编号；文件形态对齐 QQ 入站渲染 `[附件n 文件名]`）；其后接配文 */
 function outgoingContentOf(media: OutgoingMedia, content: string): string {
   const head =
     media.kind === "file"
-      ? `[${media.label}] ${media.fileName ?? ""}`.trim()
-      : `![${media.label}]`;
+      ? `[附件1 ${media.fileName ?? ""}]`.trim()
+      : `![附件1]`;
   return content === "" ? head : `${head} ${content}`;
+}
+
+/**
+ * 回读附件构建（自发媒体补记 2026-12-09）：url 按来源自足原则——file 源=调用方
+ * 回传的 asset:<id>（资产区持久，get_media/引用快照可解析）、url 源=原 URL、
+ * b64 源=data: 内联（即用即弃来源的唯一点位）；content_type/size 尽力而为
+ * （file 源魔数嗅探+stat，b64 源魔数嗅探+解码长度；url 源无从得知，留空由
+ * get_media 取回字节后嗅探兜底）。
+ */
+function readbackAttachmentOf(
+  src: MediaSource,
+  mediaType: MediaKind,
+  fileName: string | undefined,
+  assetUrl: string | undefined,
+): NormalizedAttachment {
+  if (src.kind === "file") {
+    let size: number | undefined;
+    try {
+      size = statSync(src.path).size;
+    } catch {
+      size = undefined; // stat 失败不阻断发送（元数据尽力而为）
+    }
+    return {
+      kind: mediaType,
+      url: assetUrl ?? "",
+      ...(fileName !== undefined ? { filename: fileName } : {}),
+      content_type: sniffPathMime(src.path) ?? "application/octet-stream",
+      ...(size !== undefined ? { size } : {}),
+    };
+  }
+  if (src.kind === "url") {
+    return {
+      kind: mediaType,
+      url: src.url,
+      ...(fileName !== undefined ? { filename: fileName } : {}),
+    };
+  }
+  // b64 源：mime 从解码字节嗅探（图片魔数 → 音频魔数 → 兜底），data: 前缀与之对齐
+  const head = Buffer.from(src.data.slice(0, 24), "base64");
+  const mime =
+    sniffImageMime(head) ?? sniffAudioMime(head) ?? "application/octet-stream";
+  return {
+    kind: mediaType,
+    url: `data:${mime};base64,${src.data}`,
+    content_type: mime,
+    size: Math.floor((src.data.length * 3) / 4),
+  };
 }
 
 /** 聊天记录的 AT 禁用（用户裁决 2026-12-02）：卡片内 AT 语义复杂（OneBot 实现间
@@ -406,6 +446,7 @@ export class Sender {
           targetId,
           receipt.providerMsgId,
           media !== undefined ? outgoingContentOf(media, content) : content,
+          media?.readback !== undefined ? [media.readback] : undefined,
         );
         this.log.info("passive sent", {
           kind,
@@ -549,6 +590,7 @@ export class Sender {
         targetId,
         receipt.providerMsgId,
         media !== undefined ? outgoingContentOf(media, content) : content,
+        media?.readback !== undefined ? [media.readback] : undefined,
       );
       this.log.info("proactive sent", {
         kind,
@@ -706,15 +748,27 @@ export class Sender {
     this.gate(botId, kind, targetId); // 先门禁：上传同属写路径前置
     // 来源解析：asset:<id>（服务端资产）→ file；其余按 URL / data: 内联
     let src: MediaSource;
+    let assetUrl: string | undefined;
     if (mediaParam.startsWith("asset:")) {
       const id = mediaParam.slice("asset:".length).trim();
       const p = this.deps.assets?.pathOf(id) ?? null;
       if (p === null) throw new Error(t("asset_not_found", { id }));
       src = { kind: "file", path: p };
+      assetUrl = `asset:${id}`;
     } else {
       src = parseMediaSource(mediaParam);
     }
-    return this.doSendMedia(botId, targetId, src, text, quoteMsgId, kind);
+    return this.doSendMedia(
+      botId,
+      targetId,
+      src,
+      text,
+      quoteMsgId,
+      kind,
+      undefined,
+      undefined,
+      assetUrl,
+    );
   }
 
   /** send_file 工具入口：任意类型的文件按附件形态发送（带文件名），通道自动路由
@@ -740,12 +794,14 @@ export class Sender {
       throw new Error(t("send_file_unsupported"));
     }
     let src: MediaSource;
+    let assetUrl: string | undefined;
     let fallbackName: string | null = null;
     if (fileParam.startsWith("asset:")) {
       const id = fileParam.slice("asset:".length).trim();
       const p = this.deps.assets?.pathOf(id) ?? null;
       if (p === null) throw new Error(t("asset_not_found", { id }));
       src = { kind: "file", path: p };
+      assetUrl = `asset:${id}`;
     } else {
       const url = fileParam.trim();
       if (!/^https?:\/\/\S+$/i.test(url)) throw new Error(t("file_source_invalid"));
@@ -764,6 +820,7 @@ export class Sender {
       kind,
       "file",
       fileName,
+      assetUrl,
     );
   }
 
@@ -801,6 +858,8 @@ export class Sender {
     kind: "group" | "chat",
     mediaTypeOverride?: MediaKind,
     fileName?: string,
+    /** 资产引用回传（asset:<id>）：file 源的补记附件 url（来源自足，2026-12-09） */
+    assetUrl?: string,
   ): Promise<SendResult> {
     const { bindMsgId, quote } = this.resolveChannel(
       botId,
@@ -839,8 +898,8 @@ export class Sender {
     const media: OutgoingMedia = {
       kind: mediaType,
       handle,
-      label: labelOf(mediaType),
       ...(fileName !== undefined ? { fileName } : {}),
+      readback: readbackAttachmentOf(src, mediaType, fileName, assetUrl),
     };
     if (bindMsgId !== undefined) {
       return this.reply(
@@ -946,6 +1005,8 @@ export class Sender {
     targetId: string,
     providerMsgId: string,
     content: string,
+    /** 回读附件（自发媒体 2026-12-09）：进 attachments_json，读取层/取回层可见 */
+    attachments?: NormalizedAttachment[],
   ): void {
     try {
       const authorName =
@@ -958,6 +1019,9 @@ export class Sender {
         content,
         ts: Date.now(),
         authorName,
+        ...(attachments !== undefined && attachments.length > 0
+          ? { attachments }
+          : {}),
       });
     } catch (e) {
       this.log.warn("outgoing message persist failed", {

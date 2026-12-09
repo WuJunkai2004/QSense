@@ -1098,10 +1098,14 @@ test("M4-16 sendMediaAuto：窗内被动图/无窗内主动图/引用块/本地�
     assert.equal(r1wire.msgId, "M_PIC");
     assert.equal(r1wire.content, "看看这只猫");
     assert.equal(r1wire.quoteMsgId, undefined);
-    // 补记行：读取层以 ![图片] 占位（与附件占位符约定一致）
+    // 补记行：content 以 ![附件1] 占位（对齐读取层附件约定与 get_media 编号），
+    // 附件元数据进 attachments_json 供回读（URL 源=原 URL，来源自足）
     const latest = fx.repo.browseLatest(BOT, "group", GROUP, 1)[0]!;
     assert.equal(latest.direction, 1);
-    assert.equal(latest.content, "![图片] 看看这只猫");
+    assert.equal(latest.content, "![附件1] 看看这只猫");
+    assert.deepEqual(JSON.parse(latest.attachments_json!), [
+      { kind: "image", url: "https://example.com/cat.png" },
+    ]);
 
     // 场景2：无窗内消息 → 主动图（独立 fixture：场景1 的 M_PIC 仍窗内会干扰路由）
     const fx2 = setupDb();
@@ -1172,7 +1176,7 @@ test("M4-16 sendMediaAuto：窗内被动图/无窗内主动图/引用块/本地�
   }
 });
 
-test("M10 sendMediaAuto 语音：.mp3 URL → file_type=3 类别，补记 ![语音] 占位", async () => {
+test("M10 sendMediaAuto 语音：.mp3 URL → file_type=3 类别，补记 ![附件1] 占位", async () => {
   const fx = setupDb();
   try {
     seedInbound(fx.repo, "M_SONG", 60_000);
@@ -1191,10 +1195,14 @@ test("M10 sendMediaAuto 语音：.mp3 URL → file_type=3 类别，补记 ![语�
       "mp3 扩展名应分类为语音（生产适配映射 file_type=3）",
     );
     assert.notEqual(mock.replies[0]!.media, undefined);
-    // 补记行：读取层以 ![语音] 占位（与 ![图片]/![附件n] 占位符约定一致）
+    // 补记行：content 以 ![附件1] 占位（与 ![图片]/![附件n] 占位符约定一致），
+    // 语音附件元数据进 attachments_json（URL 源=原 URL）
     const latest = fx.repo.browseLatest(BOT, "group", GROUP, 1)[0]!;
     assert.equal(latest.direction, 1);
-    assert.equal(latest.content, "![语音] 听听这个");
+    assert.equal(latest.content, "![附件1] 听听这个");
+    assert.deepEqual(JSON.parse(latest.attachments_json!), [
+      { kind: "voice", url: "https://example.com/song.mp3" },
+    ]);
   } finally {
     fx.close();
   }
@@ -1231,7 +1239,8 @@ function makeFileSender(
 test("M-F1 sendFileAuto：URL 源附件（尾段兜底名/入参清洗/无绑走主动且不带引用块）；caps 未声明或 file=false 拒绝；来源与文件名非法拒绝", async () => {
   const fx = setupDb();
   try {
-    // 场景1：窗内被动；filename 缺省取 URL 尾段；补记 [文件] 文件名 + 配文
+    // 场景1：窗内被动；filename 缺省取 URL 尾段；补记 [附件1 文件名] + 配文
+    // （对齐 QQ 入站文件渲染形态 [附件n 文件名 (大小)]，编号关联 get_media n）
     seedInbound(fx.repo, "M_F", 60_000);
     const m1 = makeNetMock();
     const r1 = await makeFileSender(fx, m1, FILE_CAPS).sendFileAuto(
@@ -1256,7 +1265,14 @@ test("M-F1 sendFileAuto：URL 源附件（尾段兜底名/入参清洗/无绑走
     assert.equal(m1.replies[0]!.media?.kind, "file");
     const latest = fx.repo.browseLatest(BOT, "group", GROUP, 1)[0]!;
     assert.equal(latest.direction, 1);
-    assert.equal(latest.content, "[文件] report.pdf 季度报告");
+    assert.equal(latest.content, "[附件1 report.pdf] 季度报告");
+    assert.deepEqual(JSON.parse(latest.attachments_json!), [
+      {
+        kind: "file",
+        url: "https://example.com/docs/report.pdf",
+        filename: "report.pdf",
+      },
+    ]);
 
     // 场景2：入参 filename 优先并清洗（basename + 非法字符下划线）
     const m2 = makeNetMock();
