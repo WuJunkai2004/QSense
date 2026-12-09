@@ -910,6 +910,8 @@ export function registerUiRoutes(app: FastifyInstance, deps: UiDeps): void {
                   full_msg_enabled: null,
                   member_count: 0,
                   updated_at: null,
+                  /** 私聊对方展示名（users 权威）——UI 标题用；last.author 是最后发言人（可能是 bot 补记） */
+                  peer_name: (c.peer_name as string | null) ?? null,
                   last:
                     c.last_ts !== null
                       ? {

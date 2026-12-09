@@ -187,6 +187,8 @@ export interface ChatWithLastRow {
   last_ts: number | null;
   last_content: string | null;
   last_author: string | null;
+  /** 私聊对方展示名（users 权威）——与 last_author（最后发言人，可能是 bot 补记）分离 */
+  peer_name: string | null;
 }
 
 /** 成员名册行（listMembers）：名字 join users 取 QQ 昵称，未收录回落 openid */
@@ -906,13 +908,15 @@ export class Repo {
       .prepare<[string], ChatWithLastRow>(
         `
         SELECT c.scope_id AS user_openid, lm.ts AS last_ts, lm.content AS last_content,
-               COALESCE(u.name, lm.author_name) AS last_author
+               COALESCE(u.name, lm.author_name) AS last_author,
+               pu.name AS peer_name
         FROM (
           SELECT scope_id, MAX(rowid) AS rid FROM messages
           WHERE bot_id = ? AND scope = 'chat' GROUP BY scope_id
         ) c
         JOIN messages lm ON lm.rowid = c.rid
         LEFT JOIN users u ON u.bot_id = lm.bot_id AND u.openid = lm.author_openid
+        LEFT JOIN users pu ON pu.bot_id = lm.bot_id AND pu.openid = c.scope_id
         ORDER BY lm.ts DESC
       `,
       )

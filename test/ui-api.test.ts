@@ -12,6 +12,7 @@ import { Sender } from "../src/sender";
 import { startHost } from "./helpers/host";
 import type { TestDb } from "./helpers/db";
 import { Repo } from "../src/store/repo";
+import { saveTestMessage } from "./helpers/fixtures";
 import { makeFakeRuntime } from "./helpers/qq-runtime";
 import {
   ConnectorRegistry,
@@ -261,6 +262,60 @@ test("M7-U4 groups：成员数 + 最后消息摘要", async () => {
     assert.equal(body.groups[0].group_openid, GROUP);
     assert.equal(body.groups[0].member_count, 5);
     assert.match(body.groups[0].last?.snippet ?? "", /消息正文5/);
+  } finally {
+    await fx.close();
+  }
+});
+
+test("M7-U4b groups chat：peer_name（私聊对方名）不随最后发言人漂移（bot 补记行 title 语义）", async () => {
+  const fx = await setupServer(false);
+  try {
+    // 私聊对方 P1 入站消息（作者名入库 users——展示名权威）
+    saveTestMessage(fx.repo, {
+      botId: BOT,
+      scope: "chat",
+      scopeId: "P1",
+      msgId: "C1",
+      authorOpenid: "P1",
+      authorName: "小甲",
+      ts: Date.now() - 60_000,
+      text: "你好",
+      content: "你好",
+    });
+    // bot 自发补记行（官方不回推 → author_openid 为空、author_name=bots 备注名）
+    saveTestMessage(fx.repo, {
+      botId: BOT,
+      scope: "chat",
+      scopeId: "P1",
+      msgId: "C2",
+      authorOpenid: "",
+      authorName: "基座",
+      direction: 1,
+      ts: Date.now(),
+      text: "好的",
+      content: "好的",
+    });
+    const res = await get(
+      fx.baseUrl,
+      `/ui/api/groups?bot=${BOT}&type=chat`,
+      authHeaders(),
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      groups: Array<{
+        type: string;
+        group_openid: string;
+        peer_name: string | null;
+        last: { author: string | null } | null;
+      }>;
+    };
+    assert.equal(body.groups.length, 1);
+    assert.equal(body.groups[0].type, "chat");
+    assert.equal(body.groups[0].group_openid, "P1");
+    // 对方名字 = users 表权威（P1→小甲）；不因最后一条是 bot 补记（last.author=基座）而漂移
+    assert.equal(body.groups[0].peer_name, "小甲");
+    // 摘要发言人语义保持：最后一条确实是 bot 自己发的
+    assert.equal(body.groups[0].last?.author, "基座");
   } finally {
     await fx.close();
   }
