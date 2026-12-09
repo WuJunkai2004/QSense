@@ -97,6 +97,11 @@ export const ObMessageIdResultSchema = z.looseObject({
   message_id: z.union([z.string(), z.number()]),
 });
 
+/** get_stranger_info 产物（私聊昵称富化；只消费 nickname；查询无果时实现回 data null → 走失败分支不注入） */
+export const ObStrangerInfoResultSchema = z.looseObject({
+  nickname: z.string(),
+});
+
 /** 无产物动作（delete_msg 等）的应答 data：标准为 null，容错空对象/缺失 */
 export const ObUnitResultSchema = z.union([
   z.looseObject({}),

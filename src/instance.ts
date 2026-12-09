@@ -26,7 +26,7 @@ import type {
   ReplyWire,
   UploadMediaWire,
 } from "@qsense/connector-sdk";
-import { ObLoginInfoSchema, ObMessageIdResultSchema, ObUnitResultSchema, obIdParam, obIdStr, type ObEvent, type ObOutSegment, type ObParams } from "./protocol/wire";
+import { ObLoginInfoSchema, ObMessageIdResultSchema, ObStrangerInfoResultSchema, ObUnitResultSchema, obIdParam, obIdStr, type ObEvent, type ObOutSegment, type ObParams } from "./protocol/wire";
 import { buildOutSegments, mediaSegment, type ObMaterial } from "./transport/outbound";
 import { connectOnebotWs, describeObFailure, OnebotAuthError, type OnebotWs } from "./transport/ws";
 import { tt } from "./texts";
@@ -80,6 +80,62 @@ export function createOnebotInstance(deps: OnebotInstanceDeps): ConnectorInstanc
       payload: { platform: "onebot", event: ev },
       receivedAt: kit.now(),
     });
+  }
+
+  /** 名册映射（openid → 群名片/昵称）：群消息流式积累（无枚举 API，消息流自建——与 core members 同纪律）。
+   *  私聊事件 sender 缺昵称（OneBot C2C 事件普遍不带）时注入：映射优先，miss 走 get_stranger_info 兜底。 */
+  const rosterNames = new Map<string, string>();
+  /** 私聊富化串行队列：RPC 期间后续事件排队，保 ingest 顺序 */
+  let enrichChain: Promise<void> = Promise.resolve();
+
+  /** sender 名字三态：card 优先（空串实现常见）、nickname 次之、都无=缺名 */
+  function senderName(ev: ObEvent): string | undefined {
+    const card = ev.sender?.card;
+    if (card !== undefined && card !== "") return card;
+    const nick = ev.sender?.nickname;
+    if (nick !== undefined && nick !== "") return nick;
+    return undefined;
+  }
+
+  function senderId(ev: ObEvent): string {
+    return obIdStr(ev.sender?.user_id ?? ev.user_id);
+  }
+
+  function withSenderNickname(ev: ObEvent, name: string): ObEvent {
+    return { ...ev, sender: { ...(ev.sender ?? {}), nickname: name } };
+  }
+
+  /** 群消息流式积累名册映射（card ?? nickname 有值才记） */
+  function rememberRosterName(ev: ObEvent): void {
+    if (ev.post_type !== "message" || ev.message_type !== "group") return;
+    const name = senderName(ev);
+    const id = senderId(ev);
+    if (name !== undefined && id !== "") rosterNames.set(id, name);
+  }
+
+  /** 私聊事件昵称富化后 ingest：名册映射命中直接注入；miss 异步 get_stranger_info（失败不阻塞——无名字照常上行） */
+  function ingestPrivateEnriched(ev: ObEvent, conn: OnebotWs): void {
+    const id = senderId(ev);
+    if (senderName(ev) !== undefined || id === "") {
+      ingestEvent(ev);
+      return;
+    }
+    const mapped = rosterNames.get(id);
+    if (mapped !== undefined) {
+      ingestEvent(withSenderNickname(ev, mapped));
+      return;
+    }
+    enrichChain = enrichChain
+      .then(async () => {
+        const res = await conn.call(
+          "get_stranger_info",
+          { user_id: obIdParam(id) },
+          ObStrangerInfoResultSchema,
+        );
+        rosterNames.set(id, res.nickname);
+        ingestEvent(withSenderNickname(ev, res.nickname));
+      })
+      .catch(() => ingestEvent(ev)); // 查询失败/超时/断线：不阻塞上行
   }
 
   /** 发送公共尾段：buildOutSegments → send_group_msg / send_private_msg */
@@ -250,6 +306,11 @@ export function createOnebotInstance(deps: OnebotInstanceDeps): ConnectorInstanc
           if (ev.meta_event_type === "heartbeat" && ev.interval !== undefined && Number.isFinite(ev.interval) && ev.interval > 0) {
             heartbeatMs = Math.max(ev.interval * 3000, HEARTBEAT_MIN_MS);
           }
+          return;
+        }
+        rememberRosterName(ev);
+        if (ev.post_type === "message" && ev.message_type === "private") {
+          ingestPrivateEnriched(ev, conn);
           return;
         }
         ingestEvent(ev);

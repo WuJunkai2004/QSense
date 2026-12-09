@@ -46,7 +46,7 @@ interface FakeBotHandle {
   close(): Promise<void>;
 }
 
-function startFakeBot(opts: { selfId: string; token?: string }): Promise<FakeBotHandle> {
+function startFakeBot(opts: { selfId: string; token?: string; strangers?: Record<number, string> }): Promise<FakeBotHandle> {
   return new Promise((resolve, reject) => {
     const received: FakeAction[] = [];
     const conns: WebSocket[] = [];
@@ -69,6 +69,10 @@ function startFakeBot(opts: { selfId: string; token?: string }): Promise<FakeBot
         let resultData: { user_id?: number; nickname?: string; message_id?: number } | null = null;
         if (msg.action === "get_login_info") {
           resultData = { user_id: Number(opts.selfId), nickname: "fake-bot" };
+        } else if (msg.action === "get_stranger_info") {
+          const uid = Number(msg.params?.["user_id"]);
+          const nick = opts.strangers?.[uid];
+          resultData = nick !== undefined ? { user_id: uid, nickname: nick } : null;
         } else if (
           msg.action === "send_group_msg" ||
           msg.action === "send_private_msg" ||
@@ -128,6 +132,22 @@ function groupTextEvent(text: string): ObEvent {
     message: [{ type: "text", data: { text } }],
     raw_message: text,
     sender: { user_id: 42, nickname: "Venti", card: "温迪", role: "member" },
+  };
+}
+
+/** 真实形态私聊事件（snowluma 实测：sender 只有 user_id，无 nickname/card） */
+function privateTextEvent(userId: number, text: string): ObEvent {
+  return {
+    time: 1700000000,
+    self_id: Number(SELF),
+    post_type: "message",
+    message_type: "private",
+    sub_type: "friend",
+    message_id: 2000 + userId,
+    user_id: userId,
+    message: [{ type: "text", data: { text } }],
+    raw_message: text,
+    sender: { user_id: userId },
   };
 }
 
@@ -263,8 +283,52 @@ test("实例：连接核对通过 → ready → 事件 ingest → stop 安静退
   }
 });
 
-test("实例：服务端登录号与注册号不符 → fatal 且不再重连", async () => {
+test("私聊昵称富化：群名册映射优先 → miss 走 get_stranger_info → 失败不阻塞", async () => {
   const fx = createTestHost();
+  const fake = await startFakeBot({ selfId: SELF, strangers: { 77: "乙" } });
+  const inst = makeInstance(fx, fake.url);
+  const start = inst.start();
+  try {
+    await waitFor(() => fx.statuses.some((s) => s.state === "ready"), "ready");
+    // ① 群消息建立名册映射（42 → card 温迪）
+    fake.push(groupTextEvent("大家好"));
+    await waitFor(() => fx.ingested.length >= 1, "群消息 ingest");
+    // ② 同人私聊（sender 无昵称）→ 注入群名片「温迪」
+    fake.push(privateTextEvent(42, "在吗"));
+    await waitFor(() => fx.ingested.length >= 2, "私聊映射 ingest");
+    // ③ 陌生人私聊 → get_stranger_info 兜底（77 → 乙）
+    fake.push(privateTextEvent(77, "你好"));
+    await waitFor(() => fx.ingested.length >= 3, "私聊陌生人 ingest");
+    // ④ 未知陌生人（get_stranger_info 无此条 → data null）→ 不注入但消息照常摄取
+    fake.push(privateTextEvent(88, "有人吗"));
+    await waitFor(() => fx.ingested.length >= 4, "私聊无名字 ingest");
+
+    const senderOf = (i: number): { nickname?: string } | undefined =>
+      (fx.ingested[i]!.payload as {
+        platform: string;
+        event: { sender?: { nickname?: string } };
+      }).event.sender;
+    assert.equal(senderOf(1)?.nickname, "温迪"); // 群名册映射
+    assert.equal(senderOf(2)?.nickname, "乙"); // get_stranger_info
+    assert.equal(senderOf(3)?.nickname, undefined); // 查询无果不注入
+    assert.equal(fx.ingested.length, 4); // 失败不阻塞，4 条全部上行
+    assert.ok(
+      fake.actions().some((a) => a.action === "get_stranger_info"),
+      "应有 get_stranger_info 调用",
+    );
+  } finally {
+    inst.stop();
+    await Promise.race([
+      start,
+      sleep(2000).then(() => {
+        throw new Error("stop 未即时返回");
+      }),
+    ]);
+    await fake.close();
+  }
+});
+
+test("实例：服务端登录号与注册号不符 → fatal 且不再重连", async () => {  const fx = createTestHost();
   const fake = await startFakeBot({ selfId: "111111111" });
   const inst = makeInstance(fx, fake.url);
   const start = inst.start();
