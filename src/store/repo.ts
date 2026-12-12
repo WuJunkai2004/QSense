@@ -97,8 +97,12 @@ interface UpsertMemberParams {
   now: number;
 }
 
-/** 运行时设置（kv settings:runtime:v1）——读端 schema 把关，坏档按安全默认 */
-const RuntimeSettingsSchema = z.object({ sendEnable: z.boolean() });
+/** 运行时设置（kv settings:runtime:v1）——读端 schema 把关，坏档按安全默认。
+ *  oauthEnable=OAuth 2.1 总开关（2026-12-12）：缺省/坏档=false（关=授权端点一律 404）。 */
+const RuntimeSettingsSchema = z.object({
+  sendEnable: z.boolean(),
+  oauthEnable: z.boolean().optional(),
+});
 
 /** OAuth 客户端配置（kv oauth:client:<botId>）——WebUI 设置页唯一写入入口。
  *  client_secret 与 agent_token 同原则明文落库；redirect_prefix 必须以 http(s)://
@@ -1578,16 +1582,47 @@ export class Repo {
 
   // —— 运行时设置（kv）：bots 表归 BotRegistry 管，这里只管非 bot 维度设置 ——
 
+  /** 运行时设置读（null=无档/坏档，调用方按安全默认处理） */
+  private runtimeSettings(): z.infer<typeof RuntimeSettingsSchema> | null {
+    const row = this.kvGetStmt.get(SETTINGS_KEY);
+    if (row === undefined) return null;
+    return parseJsonWith(RuntimeSettingsSchema, row.v);
+  }
+
+  /** 运行时设置合并写（settings:runtime:v1 同键多字段——覆盖写会抹掉其它开关） */
+  private mergeRuntimeSettings(patch: {
+    sendEnable?: boolean;
+    oauthEnable?: boolean;
+  }): void {
+    const cur = this.runtimeSettings();
+    this.kvSetStmt.run(
+      SETTINGS_KEY,
+      JSON.stringify({
+        sendEnable: patch.sendEnable ?? cur?.sendEnable ?? false,
+        oauthEnable: patch.oauthEnable ?? cur?.oauthEnable ?? false,
+      }),
+    );
+  }
+
   /** 发送总开关（kv settings:runtime:v1）。缺省=关闭（安全默认）；坏档按关闭处理 */
   getSendEnable(): boolean {
-    const row = this.kvGetStmt.get(SETTINGS_KEY);
-    if (row === undefined) return false;
-    const r = parseJsonWith(RuntimeSettingsSchema, row.v);
-    return r?.sendEnable === true;
+    return this.runtimeSettings()?.sendEnable === true;
   }
 
   setSendEnable(v: boolean): void {
-    this.kvSetStmt.run(SETTINGS_KEY, JSON.stringify({ sendEnable: v }));
+    this.mergeRuntimeSettings({ sendEnable: v });
+  }
+
+  /** OAuth 2.1 总开关（2026-12-12）。缺省=关闭（安全默认，同发送开关纪律）：
+   *  关=/.well-known×2、/authorize、/token 一律标准 404（仿佛不存在，最小暴露面）
+   *  且 /mcp 401 不带 WWW-Authenticate 质询头；开=即时生效（读端逐请求查，无需重启）。
+   *  客户端配置不受开关影响（惰性留存，开了即用）。 */
+  getOAuthEnable(): boolean {
+    return this.runtimeSettings()?.oauthEnable === true;
+  }
+
+  setOAuthEnable(v: boolean): void {
+    this.mergeRuntimeSettings({ oauthEnable: v });
   }
 
   /**

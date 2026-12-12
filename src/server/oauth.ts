@@ -184,8 +184,19 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthDeps): void
   const { log, repo, registry } = deps;
   const oauthLog = log.child("oauth");
 
+  /** 全局总开关闸（WebUI 设置页，kv settings:runtime，缺省关）：关=callNotFound
+   *  （标准 Fastify 404 文案——特性仿佛不存在，最小暴露面）。逐请求读，开关即时生效。 */
+  const gated = async (reply: FastifyReply): Promise<boolean> => {
+    if (!repo.getOAuthEnable()) {
+      await reply.callNotFound();
+      return true;
+    }
+    return false;
+  };
+
   // —— RFC 9728 protected resource metadata（不鉴权：纯公开元数据） ——
-  app.get("/.well-known/oauth-protected-resource", async (req) => {
+  app.get("/.well-known/oauth-protected-resource", async (req, reply) => {
+    if (await gated(reply)) return;
     const base = publicBaseOf(req, deps.publicBaseUrl);
     return {
       resource: `${base}/mcp`,
@@ -195,7 +206,8 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthDeps): void
   });
 
   // —— RFC 8414 authorization server metadata（零多余端点：不声明 DCR） ——
-  app.get("/.well-known/oauth-authorization-server", async (req) => {
+  app.get("/.well-known/oauth-authorization-server", async (req, reply) => {
+    if (await gated(reply)) return;
     const base = publicBaseOf(req, deps.publicBaseUrl);
     return {
       issuer: base,
@@ -214,6 +226,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthDeps): void
   // —— 授权端点：无前端页面，校验通过直接 302 放行（自托管：WebUI 配置即授权）。
   // 校验失败一律 400 JSON 且不重定向（redirect_uri 未验真前绝不回跳，防开放重定向）。 ——
   app.get("/authorize", async (req, reply) => {
+    if (await gated(reply)) return;
     const base = publicBaseOf(req, deps.publicBaseUrl);
     const gate = AuthorizeQuerySchema.safeParse(req.query ?? {});
     if (!gate.success) {
@@ -306,6 +319,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthDeps): void
 
   // —— 令牌端点（核心门禁）：client 双形态常数时间鉴权 + 授权码一次性 + PKCE 强制 ——
   app.post("/token", async (req, reply) => {
+    if (await gated(reply)) return;
     const gate = TokenFormSchema.safeParse(
       formOf(Buffer.isBuffer(req.body) ? req.body : undefined),
     );

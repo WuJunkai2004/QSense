@@ -162,11 +162,14 @@ export function buildServer(deps: ServerDeps) {
             oauthBotOfAccessToken(deps.repo, deps.registry, bearer));
       if (botId === null) {
         // RFC 6750/9728 质询头：指向 protected-resource 元数据（Gemini 等网页
-        // 客户端据此发现 OAuth 授权服务器）；JSON-RPC 错误体保持既有形态。
-        reply.header(
-          "WWW-Authenticate",
-          `Bearer resource_metadata="${publicBaseOf(req, deps.publicBaseUrl)}/.well-known/oauth-protected-resource"`,
-        );
+        // 客户端据此发现 OAuth 授权服务器）。OAuth 总开关关闭时不带——元数据端点
+        // 处于 404 态，指向它只会误导客户端；JSON-RPC 错误体保持既有形态。
+        if (deps.repo.getOAuthEnable()) {
+          reply.header(
+            "WWW-Authenticate",
+            `Bearer resource_metadata="${publicBaseOf(req, deps.publicBaseUrl)}/.well-known/oauth-protected-resource"`,
+          );
+        }
         reply.code(401).send({
           jsonrpc: "2.0",
           error: {

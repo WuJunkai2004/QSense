@@ -51,6 +51,7 @@ const OAuthClientInfoSchema = z.object({
 });
 const SettingsGetSchema = z.object({
   send_enabled: z.boolean(),
+  oauth_enabled: z.boolean(),
   bots: z.array(
     z.object({
       appid: z.string(),
@@ -77,7 +78,8 @@ function hostOpts() {
   };
 }
 
-/** WebUI 设置页唯一入口：为 bot 写 OAuth 客户端配置 */
+/** WebUI 设置页唯一入口：为 bot 写 OAuth 客户端配置（顺带打开全局总开关——
+ *  总开关缺省关，端点不开放时配置是惰性的） */
 async function configOAuth(
   fx: HostFx,
   item: {
@@ -93,7 +95,19 @@ async function configOAuth(
       "content-type": "application/json",
       authorization: `Bearer ${ADMIN}`,
     },
-    body: JSON.stringify({ oauth: [item] }),
+    body: JSON.stringify({ oauth: [item], oauth_enabled: true }),
+  });
+}
+
+/** OAuth 全局总开关（设置页「通用」栏；缺省关） */
+async function setOauthEnabled(fx: HostFx, enabled: boolean): Promise<Response> {
+  return fetch(`${fx.baseUrl}/ui/api/settings`, {
+    method: "PUT",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${ADMIN}`,
+    },
+    body: JSON.stringify({ oauth_enabled: enabled }),
   });
 }
 
@@ -158,6 +172,7 @@ async function freshCode(
 
 test("MCP 无 token / 错 token → 401 + WWW-Authenticate 质询头指向 protected-resource 元数据", async () => {
   await withHost(hostOpts(), async (fx) => {
+    await setOauthEnabled(fx, true);
     const res = await fetch(`${fx.baseUrl}/mcp`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -174,8 +189,85 @@ test("MCP 无 token / 错 token → 401 + WWW-Authenticate 质询头指向 prote
   });
 });
 
+test("OAuth 总开关缺省关：4 端点一律 404（仿佛不存在）、/mcp 401 无质询头；开启即时生效、关闭即收", async () => {
+  await withHost(hostOpts(), async (fx) => {
+    // —— 缺省（未配置）：端点仿佛不存在 ——
+    for (const path of [
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-authorization-server",
+    ]) {
+      const res = await fetch(`${fx.baseUrl}${path}`);
+      assert.equal(res.status, 404, `关态 ${path} 应 404`);
+    }
+    const authz = await authorize(fx, {
+      response_type: "code",
+      client_id: "x",
+      redirect_uri: "https://x.example/cb",
+      code_challenge: "x".repeat(43),
+      code_challenge_method: "S256",
+    });
+    assert.equal(authz.status, 404, "关态 /authorize 应 404");
+    const tok = await tokenReq(fx, { grant_type: "authorization_code" });
+    assert.equal(tok.status, 404, "关态 /token 应 404");
+    // /mcp 401 不带质询头（不给客户端指向 404 元数据）；静态 token 照常可用
+    const mcp = await fetch(`${fx.baseUrl}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "initialize", params: {}, id: 1 }),
+    });
+    assert.equal(mcp.status, 401);
+    assert.equal(mcp.headers.get("www-authenticate"), null, "关态 401 不得带质询头");
+    const agentToken = fx.agentTokens[APPID];
+    assert.ok(agentToken !== undefined);
+    await withMcpClient(fx.baseUrl, agentToken, async (c) => {
+      const list = await c.listTools();
+      assert.ok(list.tools.length > 0, "总开关只关 OAuth，不影响静态 agent token");
+    });
+    // settings 回显缺省 false
+    assert.equal((await getSettings(fx)).oauth_enabled, false);
+
+    // —— 开启：即时生效（无需重启），客户端配置照常落库 ——
+    await configOAuth(fx, {
+      appid: APPID,
+      client_id: CLIENT_ID,
+      redirect_prefix: PREFIX,
+      client_secret: CLIENT_SECRET,
+    });
+    assert.equal((await getSettings(fx)).oauth_enabled, true);
+    const meta = await fetch(`${fx.baseUrl}/.well-known/oauth-protected-resource`);
+    assert.equal(meta.status, 200, "开态元数据应 200");
+    const { verifier, challenge } = pkce();
+    const location = await freshCode(fx, challenge);
+    const code = location.searchParams.get("code") ?? "";
+    const exchanged = await tokenReq(fx, {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: `${PREFIX}?src=gemini`,
+      code_verifier: verifier,
+      client_id: CLIENT_ID,
+      client_secret: CLIENT_SECRET,
+    });
+    assert.equal(exchanged.status, 200, "开态完整流应通");
+
+    // —— 再关：端点即收（已签发令牌惰性留存，不再可兑换/可发现） ——
+    await setOauthEnabled(fx, false);
+    assert.equal(
+      (await fetch(`${fx.baseUrl}/.well-known/oauth-protected-resource`)).status,
+      404,
+    );
+    const replay = await tokenReq(fx, {
+      grant_type: "refresh_token",
+      refresh_token: TokenOutSchema.parse(await exchanged.json()).refresh_token,
+      client_id: CLIENT_ID,
+      client_secret: CLIENT_SECRET,
+    });
+    assert.equal(replay.status, 404, "关态 /token 应 404");
+  });
+});
+
 test("GET /.well-known/oauth-protected-resource：RFC 9728 元数据（resource=/mcp）", async () => {
   await withHost(hostOpts(), async (fx) => {
+    await setOauthEnabled(fx, true);
     const res = await fetch(`${fx.baseUrl}/.well-known/oauth-protected-resource`);
     assert.equal(res.status, 200);
     const body = ProtectedResourceSchema.parse(await res.json());
@@ -187,6 +279,7 @@ test("GET /.well-known/oauth-protected-resource：RFC 9728 元数据（resource=
 
 test("GET /.well-known/oauth-authorization-server：RFC 8414 元数据（无 registration_endpoint、仅 S256）", async () => {
   await withHost(hostOpts(), async (fx) => {
+    await setOauthEnabled(fx, true);
     const res = await fetch(
       `${fx.baseUrl}/.well-known/oauth-authorization-server`,
     );
@@ -257,9 +350,10 @@ test("GET /authorize：非法参数逐项拦截（400 JSON 错误且绝不 302�
 
 test("PUT /ui/api/settings：OAuth 客户端配置唯一入口（回显打码 + 前缀形状校验 + 清除）", async () => {
   await withHost(hostOpts(), async (fx) => {
-    // 未配置时回显 null
+    // 未配置时回显 null + 总开关缺省关
     const before = await getSettings(fx);
     assert.equal(before.bots.find((b) => b.appid === APPID)?.oauth, null);
+    assert.equal(before.oauth_enabled, false);
     // 非法前缀（缺尾斜杠）拒收且可操作
     const bad = await configOAuth(fx, {
       appid: APPID,

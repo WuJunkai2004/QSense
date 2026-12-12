@@ -107,6 +107,8 @@ const QueryDict = z
 /** 设置页 wire 形状（PUT /settings）：全部可选段；业务校验（appid 已注册等）留 handler */
 const SettingsWire = z.object({
   send_enabled: z.boolean().optional(),
+  /** OAuth 2.1 总开关（缺省关；关=授权端点一律 404 且 /mcp 401 不带质询头） */
+  oauth_enabled: z.boolean().optional(),
   allow_groups: z
     .array(
       z.object({ appid: z.string(), groups: z.array(z.string().min(1)) }),
@@ -665,6 +667,7 @@ export function registerUiRoutes(app: FastifyInstance, deps: UiDeps): void {
 
       const settingsPayload = () => ({
         send_enabled: deps.repo.getSendEnable(),
+        oauth_enabled: deps.repo.getOAuthEnable(),
         bots: registry.list().map((a) => {
           const oauthCfg = deps.repo.getOAuthClient(a.botId);
           return {
@@ -699,6 +702,11 @@ export function registerUiRoutes(app: FastifyInstance, deps: UiDeps): void {
           if (body.send_enabled !== undefined) {
             deps.repo.setSendEnable(body.send_enabled);
             uiLog.info("send toggle via ui", { enabled: body.send_enabled });
+          }
+          // OAuth 2.1 总开关：关=授权端点 404（客户端配置惰性留存）；开=即时生效
+          if (body.oauth_enabled !== undefined) {
+            deps.repo.setOAuthEnable(body.oauth_enabled);
+            uiLog.info("oauth toggle via ui", { enabled: body.oauth_enabled });
           }
           if (body.allow_groups !== undefined) {
             for (const item of body.allow_groups) {
