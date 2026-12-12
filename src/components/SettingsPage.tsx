@@ -147,6 +147,8 @@ function GroupWhitelist(props: {
  *  与 agent token 并行有效，同样受「MCP 访问」开关约束。 */
 function OAuthPanel(props: {
   configured: { client_id: string; redirect_prefix: string; secret_set: boolean } | null;
+  /** OAuth 全局总开关（设置页「通用」栏，缺省关）：关=授权端点 404，配置惰性留存 */
+  enabled: boolean;
   onSave: (v: {
     client_id: string;
     redirect_prefix: string;
@@ -235,6 +237,11 @@ function OAuthPanel(props: {
           客户端只需 client_id + client_secret + 本服务的公网地址；redirect_prefix
           决定允许回跳的地址白名单
         </Typography.Text>
+        {!props.enabled && (
+          <Typography.Text type="warning" style={{ fontSize: 12 }}>
+            OAuth 总开关已关闭（「通用」栏，缺省关）：配置保留，授权端点不开放
+          </Typography.Text>
+        )}
       </div>
     </div>
   );
@@ -492,6 +499,22 @@ export default function SettingsPage({ boot, onClose, onChanged }: Props) {
         enabled ? "发送已开启" : "发送已关闭（写操作硬拒绝）",
       );
       onChanged();
+    } catch (e) {
+      void message.error(errMsg(e));
+    }
+  };
+
+  // OAuth 2.1 总开关（缺省关）：关=授权端点一律 404；开=即时生效无需重启。
+  // 客户端配置不受开关影响（惰性留存，开了即用）。
+  const toggleOauth = async (enabled: boolean): Promise<void> => {
+    try {
+      const r = await put<SettingsInfo>("/settings", { oauth_enabled: enabled });
+      applyInfo(r);
+      void message.success(
+        enabled
+          ? "OAuth 已开启：授权端点即时开放"
+          : "OAuth 已关闭（缺省）：授权端点一律 404",
+      );
     } catch (e) {
       void message.error(errMsg(e));
     }
@@ -783,6 +806,20 @@ export default function SettingsPage({ boot, onClose, onChanged }: Props) {
                   onChange={(v) => void toggleSend(v)}
                 />
               </div>
+              <div className="settings-row">
+                <div>
+                  <div className="label">OAuth 2.1（全局，缺省关）</div>
+                  <div className="desc">
+                    {info?.oauth_enabled
+                      ? "已开启：/authorize、/token 等授权端点开放（Gemini 等网页客户端可走标准授权流）"
+                      : "已关闭（缺省）：授权端点一律 404，仅静态 agent token 可访问 /mcp；各 bot 的 OAuth 配置保留"}
+                  </div>
+                </div>
+                <Switch
+                  checked={info?.oauth_enabled ?? false}
+                  onChange={(v) => void toggleOauth(v)}
+                />
+              </div>
             </div>
             <div className="settings-card">
               <div className="settings-row">
@@ -917,6 +954,7 @@ export default function SettingsPage({ boot, onClose, onChanged }: Props) {
                         <OAuthPanel
                           key={b.appid}
                           configured={b.oauth}
+                          enabled={info?.oauth_enabled ?? false}
                           onSave={(v) => saveOauth(b.appid, v)}
                           onClear={() => clearOauth(b.appid, b.name)}
                         />

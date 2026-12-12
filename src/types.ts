@@ -29,6 +29,8 @@ export interface Bootstrap {
 /** GET/PUT /ui/api/settings 载荷 */
 export interface SettingsInfo {
   send_enabled: boolean;
+  /** OAuth 2.1 总开关（缺省关；关=授权端点一律 404，仅静态 agent token 可访问 /mcp） */
+  oauth_enabled: boolean;
   bots: Array<{
     appid: string;
     name: string;
