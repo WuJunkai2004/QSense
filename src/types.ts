@@ -37,6 +37,8 @@ export interface SettingsInfo {
     tts_enabled: boolean;
     receive_enabled: boolean;
     mcp_enabled: boolean;
+    /** OAuth 2.1 客户端配置回显（client_secret 只回显有无，原文绝不回传浏览器） */
+    oauth: { client_id: string; redirect_prefix: string; secret_set: boolean } | null;
     gateway: string;
   }>;
 }

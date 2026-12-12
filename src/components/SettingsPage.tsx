@@ -141,6 +141,105 @@ function GroupWhitelist(props: {
   );
 }
 
+/** OAuth 2.1（公网 MCP 客户端）：client_id / client_secret / redirect_prefix 三件套，
+ *  服务端按 bot 落 kv（settings API 唯一入口）。secret 回显打码、留空保存=保持原值
+ *  （与 TTS api_key 同原则）；解绑后该 bot 的已签发 OAuth 令牌随即失效。
+ *  与 agent token 并行有效，同样受「MCP 访问」开关约束。 */
+function OAuthPanel(props: {
+  configured: { client_id: string; redirect_prefix: string; secret_set: boolean } | null;
+  onSave: (v: {
+    client_id: string;
+    redirect_prefix: string;
+    client_secret: string;
+  }) => Promise<void>;
+  onClear: () => void;
+}) {
+  const { configured } = props;
+  const [clientId, setClientId] = useState(configured?.client_id ?? "");
+  const [prefix, setPrefix] = useState(configured?.redirect_prefix ?? "");
+  const [secret, setSecret] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const base = {
+    client_id: configured?.client_id ?? "",
+    redirect_prefix: configured?.redirect_prefix ?? "",
+  };
+  const dirty =
+    clientId !== base.client_id ||
+    prefix !== base.redirect_prefix ||
+    secret !== "";
+  const valid = clientId.trim() !== "" && prefix.trim() !== "";
+  const save = async (): Promise<void> => {
+    setSaving(true);
+    try {
+      await props.onSave({
+        client_id: clientId.trim(),
+        redirect_prefix: prefix.trim(),
+        client_secret: secret,
+      });
+      setSecret("");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={{ minWidth: 0, width: "100%" }}>
+      <div className="label">OAuth 2.1（公网 MCP 客户端）</div>
+      <div className="desc">
+        Gemini 网页版等标准 OAuth 客户端的授权配置（授权码 + PKCE），授权服务器即本服务
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8, maxWidth: 560 }}>
+        <Input
+          placeholder="client_id（自定义字符串，发给客户端用）"
+          value={clientId}
+          onChange={(e) => setClientId(e.target.value)}
+          allowClear
+        />
+        <Input.Password
+          placeholder={
+            configured?.secret_set
+              ? "client_secret（已保存，留空 = 保持原值）"
+              : "client_secret（首次配置必填）"
+          }
+          value={secret}
+          onChange={(e) => setSecret(e.target.value)}
+          autoComplete="new-password"
+        />
+        <Input
+          placeholder="redirect_uri 白名单前缀（如 https://client.example/auth/callback/，须以 / 结尾）"
+          value={prefix}
+          onChange={(e) => setPrefix(e.target.value)}
+          allowClear
+        />
+        <div style={{ display: "flex", gap: 8 }}>
+          <Button
+            type="primary"
+            disabled={!valid || !dirty}
+            loading={saving}
+            onClick={() => void save()}
+          >
+            保存配置
+          </Button>
+          {configured !== null && (
+            <Button
+              danger
+              disabled={saving}
+              onClick={() => void props.onClear()}
+            >
+              解绑 OAuth
+            </Button>
+          )}
+        </div>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          客户端只需 client_id + client_secret + 本服务的公网地址；redirect_prefix
+          决定允许回跳的地址白名单
+        </Typography.Text>
+      </div>
+    </div>
+  );
+}
+
 /** TTS 语音栏：OpenAI 兼容 /audio/speech 全局配置（kv）+ 试听。
  *  api_key 永不回显原文（打码占位符）；留空保存 = 保持已存值。
  *  试听草稿优先——未保存的表单值直接合成 "hi" 播放，先验证再落库。 */
@@ -488,6 +587,51 @@ export default function SettingsPage({ boot, onClose, onChanged }: Props) {
     }
   };
 
+  // OAuth 2.1 客户端配置（每 bot 一份）：client_secret 留空 = 保持已存值（服务端原则）
+  const saveOauth = async (
+    appid: string,
+    v: { client_id: string; redirect_prefix: string; client_secret: string },
+  ): Promise<void> => {
+    try {
+      const r = await put<SettingsInfo>("/settings", {
+        oauth: [
+          {
+            appid,
+            client_id: v.client_id,
+            redirect_prefix: v.redirect_prefix,
+            ...(v.client_secret !== "" ? { client_secret: v.client_secret } : {}),
+          },
+        ],
+      });
+      applyInfo(r);
+      void message.success("OAuth 客户端配置已保存，授权端点即时生效");
+    } catch (e) {
+      void message.error(errMsg(e));
+    }
+  };
+
+  const clearOauth = (appid: string, name: string): void => {
+    modal.confirm({
+      title: `解绑 ${name} 的 OAuth 客户端？`,
+      content:
+        "该 bot 已签发的 OAuth access/refresh token 随即失效，Gemini 等客户端需重新走完整授权流程；agent token 不受影响。",
+      okText: "解绑",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: async () => {
+        try {
+          const r = await put<SettingsInfo>("/settings", {
+            oauth_clear: [{ appid }],
+          });
+          applyInfo(r);
+          void message.success("已解绑：该 bot 的 OAuth 接入已关闭");
+        } catch (e) {
+          void message.error(errMsg(e));
+        }
+      },
+    });
+  };
+
   const rotate = (appid: string, name: string): void => {
     modal.confirm({
       title: `轮换 ${name} 的 agent token？`,
@@ -767,6 +911,14 @@ export default function SettingsPage({ boot, onClose, onChanged }: Props) {
                         <Switch
                           checked={b.mcp_enabled}
                           onChange={(v) => void toggleMcp(b.appid, v)}
+                        />
+                      </div>
+                      <div className="settings-row">
+                        <OAuthPanel
+                          key={b.appid}
+                          configured={b.oauth}
+                          onSave={(v) => saveOauth(b.appid, v)}
+                          onClear={() => clearOauth(b.appid, b.name)}
                         />
                       </div>
                       <div className="settings-row">
