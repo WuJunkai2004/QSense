@@ -151,6 +151,44 @@ test("forward/json 段：结构占位行进 content 不进 text", () => {
   assert.deepEqual(m.records, []);
 });
 
+test("forward 段带 resolved 节点（实例层 get_forward_msg 注入）→ 摊成 records + 媒体进附件 + [聊天记录·N条]", () => {
+  const resolved = [
+    {
+      time: 1700000001,
+      sender: { user_id: 100, nickname: "阿猫", card: "猫" },
+      message: [
+        { type: "text", data: { text: "这09年的！" } },
+        { type: "image", data: { file: "a.jpg", url: "https://x/a.jpg" } },
+      ],
+    },
+    {
+      time: 1700000002,
+      sender: { user_id: 101, nickname: "狗" },
+      message: [{ type: "image", data: { file: "b.png", url: "https://x/b.png" } }],
+    },
+  ];
+  const r = normalizeOnebotInbound(
+    BOT,
+    payload(groupMessage({}, [{ type: "forward", data: { id: "f1", resolved } }])),
+  );
+  assert.ok(r !== null);
+  assertNormalizedInbound(r); // 注入后产物仍守契约
+  const m = r.messages[0]!;
+  assert.equal(m.records.length, 2);
+  assert.equal(m.records[0]!.text, "这09年的！");
+  assert.equal(m.records[0]!.authorName, "猫"); // card 优先于 nickname
+  assert.equal(m.records[0]!.authorOpenid, "100");
+  assert.equal(m.records[0]!.ts, 1700000001000);
+  assert.equal(m.records[0]!.attachments.length, 1);
+  assert.equal(m.records[0]!.attachments[0]!.kind, "image");
+  assert.equal(m.records[1]!.text, "");
+  // 转发里的图也并入宿主附件，get_media 可按序号索引
+  assert.deepEqual(m.attachments.map((a) => a.url), ["https://x/a.jpg", "https://x/b.png"]);
+  // content：占位标记 + 媒体占位；转发正文不进宿主 text
+  assert.equal(m.content.includes("[聊天记录·2条]"), true);
+  assert.equal(m.text, "");
+});
+
 test("CQ 字符串形态事件（message 为 string）归一同构处理", () => {
   const ev = groupMessage({ message: undefined, raw_message: "[CQ:at,qq=2536456661] 签收" });
   const r = normalizeOnebotInbound(BOT, payload(ev));

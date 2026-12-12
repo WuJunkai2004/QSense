@@ -26,7 +26,7 @@ import type {
   ReplyWire,
   UploadMediaWire,
 } from "@qsense/connector-sdk";
-import { ObLoginInfoSchema, ObMessageIdResultSchema, ObStrangerInfoResultSchema, ObUnitResultSchema, obIdParam, obIdStr, type ObEvent, type ObOutSegment, type ObParams } from "./protocol/wire";
+import { ForwardSegDataSchema, ObForwardResultSchema, ObLoginInfoSchema, ObMessageIdResultSchema, ObStrangerInfoResultSchema, ObUnitResultSchema, obIdParam, obIdStr, type ObEvent, type ObForwardResult, type ObOutSegment, type ObParams } from "./protocol/wire";
 import { buildOutSegments, mediaSegment, type ObMaterial } from "./transport/outbound";
 import { connectOnebotWs, describeObFailure, OnebotAuthError, type OnebotWs } from "./transport/ws";
 import { tt } from "./texts";
@@ -113,29 +113,79 @@ export function createOnebotInstance(deps: OnebotInstanceDeps): ConnectorInstanc
     if (name !== undefined && id !== "") rosterNames.set(id, name);
   }
 
-  /** 私聊事件昵称富化后 ingest：名册映射命中直接注入；miss 异步 get_stranger_info（失败不阻塞——无名字照常上行） */
-  function ingestPrivateEnriched(ev: ObEvent, conn: OnebotWs): void {
-    const id = senderId(ev);
-    if (senderName(ev) !== undefined || id === "") {
+  /** 合并转发富化：把消息里 forward 段的 id 拿去 get_forward_msg 拉回节点，回填段 data.resolved，
+   *  交给 parser 摊成 records。失败静默降级（保持 [合并转发] 占位）——只在含 forward 段时调用。 */
+  async function enrichForwards(ev: ObEvent, conn: OnebotWs): Promise<void> {
+    const segs = Array.isArray(ev.message) ? ev.message : null;
+    if (segs === null) return;
+    for (const seg of segs) {
+      if (seg.type !== "forward") continue;
+      const fwd = ForwardSegDataSchema.safeParse(seg.data);
+      if (!fwd.success) continue;
+      const rawId = fwd.data.id ?? fwd.data.message_id;
+      if (rawId === undefined) continue;
+      const id = obIdParam(rawId);
+      try {
+        let res: ObForwardResult;
+        try {
+          res = await conn.call("get_forward_msg", { id }, ObForwardResultSchema, { timeoutMs: 8000 });
+        } catch {
+          // 部分实现参数键用 message_id（NapCat 等）
+          res = await conn.call("get_forward_msg", { message_id: id }, ObForwardResultSchema, { timeoutMs: 8000 });
+        }
+        const nodes = res.messages ?? res.message ?? res.nodes ?? [];
+        if (nodes.length > 0) seg.data["resolved"] = nodes;
+      } catch (e) {
+        log.warn("合并转发拉取失败（降级占位）", {
+          reason: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+  }
+
+  /** 消息 ingest 统一入口：ingest 前富化（私聊昵称 + 合并转发拉回），全部就绪才上行；
+   *  无需富化的消息同步零延迟。任务逐项失败降级（无名字/占位行），不丢消息。
+   *  注：富化使该条 ingest 晚于后续无需富化的消息（rowid 序 ≠ ts 序的瞬时漂移，水位按 rowid
+   *  只增不减、不丢行；既有私聊昵称链已接受同款语义）。 */
+  function ingestMessage(ev: ObEvent, conn: OnebotWs): void {
+    const tasks: Promise<void>[] = [];
+    if (ev.post_type === "message") {
+      if (ev.message_type === "private") {
+        const id = senderId(ev);
+        if (senderName(ev) === undefined && id !== "") {
+          const mapped = rosterNames.get(id);
+          if (mapped !== undefined) {
+            ev = withSenderNickname(ev, mapped);
+          } else {
+            // 串行队列：多条私聊 RPC 排队，保私聊间 ingest 顺序（enrichChain 既有纪律）
+            tasks.push(
+              (enrichChain = enrichChain
+                .then(async () => {
+                  const res = await conn.call(
+                    "get_stranger_info",
+                    { user_id: obIdParam(id) },
+                    ObStrangerInfoResultSchema,
+                  );
+                  rosterNames.set(id, res.nickname);
+                  ev = withSenderNickname(ev, res.nickname);
+                })
+                .catch(() => undefined)),
+            );
+          }
+        }
+      }
+      // 合并转发：拉回节点再入库（含 forward 段才走异步；其余消息同步零改动）
+      if (Array.isArray(ev.message) && ev.message.some((s) => s.type === "forward")) {
+        tasks.push(enrichForwards(ev, conn));
+      }
+    }
+    if (tasks.length === 0) {
       ingestEvent(ev);
       return;
     }
-    const mapped = rosterNames.get(id);
-    if (mapped !== undefined) {
-      ingestEvent(withSenderNickname(ev, mapped));
-      return;
-    }
-    enrichChain = enrichChain
-      .then(async () => {
-        const res = await conn.call(
-          "get_stranger_info",
-          { user_id: obIdParam(id) },
-          ObStrangerInfoResultSchema,
-        );
-        rosterNames.set(id, res.nickname);
-        ingestEvent(withSenderNickname(ev, res.nickname));
-      })
-      .catch(() => ingestEvent(ev)); // 查询失败/超时/断线：不阻塞上行
+    void Promise.all(tasks)
+      .catch(() => undefined) // 双保险：enrichForwards/链内已逐项降级，此处防未处理拒绝
+      .finally(() => ingestEvent(ev));
   }
 
   /** 发送公共尾段：buildOutSegments → send_group_msg / send_private_msg */
@@ -309,11 +359,7 @@ export function createOnebotInstance(deps: OnebotInstanceDeps): ConnectorInstanc
           return;
         }
         rememberRosterName(ev);
-        if (ev.post_type === "message" && ev.message_type === "private") {
-          ingestPrivateEnriched(ev, conn);
-          return;
-        }
-        ingestEvent(ev);
+        ingestMessage(ev, conn);
       });
       const watchdog = setInterval(() => {
         if (kit.now() - lastActivity > heartbeatMs) {

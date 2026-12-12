@@ -102,6 +102,33 @@ export const ObStrangerInfoResultSchema = z.looseObject({
   nickname: z.string(),
 });
 
+/** get_forward_msg 应答单节点（合并转发子消息）：sender + message 段数组（形状随实现，
+ *  SnowLuma/NapCat 给 messages[]，每条含 sender/time/message 段），content 为部分实现的段数组/JSON 串别名。 */
+export const ObForwardNodeSchema = z.looseObject({
+  time: z.number().optional(),
+  sender: ObSenderSchema.optional(),
+  message: z.array(ObSegmentSchema).optional(),
+  content: z.union([z.array(ObSegmentSchema), z.string()]).optional(),
+});
+export type ObForwardNode = z.infer<typeof ObForwardNodeSchema>;
+
+/** get_forward_msg 应答 data：节点列表多名容错（messages / message / nodes）。 */
+export const ObForwardResultSchema = z.looseObject({
+  messages: z.array(ObForwardNodeSchema).optional(),
+  message: z.array(ObForwardNodeSchema).optional(),
+  nodes: z.array(ObForwardNodeSchema).optional(),
+});
+export type ObForwardResult = z.infer<typeof ObForwardResultSchema>;
+
+/** forward 消息段的 data：id（拉取锚，id/message_id 双名容错）+ resolved（实例层拉回的节点，
+ *  供 parser 摊成 records）。解析/回填都过此 schema，避免裸字典。 */
+export const ForwardSegDataSchema = z.looseObject({
+  id: z.union([z.string(), z.number()]).optional(),
+  message_id: z.union([z.string(), z.number()]).optional(),
+  resolved: z.array(ObForwardNodeSchema).optional(),
+});
+export type ForwardSegData = z.infer<typeof ForwardSegDataSchema>;
+
 /** 无产物动作（delete_msg 等）的应答 data：标准为 null，容错空对象/缺失 */
 export const ObUnitResultSchema = z.union([
   z.looseObject({}),

@@ -13,7 +13,8 @@
 //   留懒补——v1 只记锚点，README 记录待真机核实实现是否附带）。
 // - 附件：image/record/video/file 段 → ![附件n] 约定（url=实现给的下载链，可能有时效；
 //   file 字段常为文件名 → filename）。voice→voice、video→video、file→file。
-// - forward（合并转发）：v1 占位 [合并转发] 不拍平（get_forward_msg 异步且形状实现差异大）。
+// - forward（合并转发）：实例层按段 id 调 get_forward_msg 拉回节点后注入 data.resolved，
+//   本层摊成 records（子消息文本 + 媒体附件）；无注入时退回 [合并转发] 占位。
 // - json/card 段：content 占位 [卡片]（v1 不结构化为 ark——形状随实现，真机采样后再对齐）。
 // - face 段：忽略（纯 id 无文字映射）。
 // - 群注册表：群消息即全量在册证据（bot 在群即收全量）→ group-seen fullMsg=true；
@@ -26,12 +27,15 @@ import type {
   NormalizedInbound,
   NormalizedMessage,
   NormalizedMention,
+  NormalizedRecord,
 } from "@qsense/connector-sdk";
 import { z } from "zod";
 import {
+  ForwardSegDataSchema,
   obIdStr,
   parseCqMessage,
   type ObEvent,
+  type ObForwardNode,
   type ObSegment,
 } from "../protocol/wire";
 
@@ -46,7 +50,6 @@ const MediaDataSchema = z.looseObject({
   name: z.string().optional(),
 });
 const ReplyDataSchema = z.looseObject({ id: z.union([z.string(), z.number()]) });
-const ForwardDataSchema = z.looseObject({ id: z.union([z.string(), z.number()]) });
 
 /** 图片 mime：文件名扩展名推断（get_media 依赖 image/* 前缀）；未知扩展 JPEG 兜底 */
 function imageMimeOf(name: string): string {
@@ -56,6 +59,75 @@ function imageMimeOf(name: string): string {
   if (ext === "webp") return "image/webp";
   if (ext === "bmp") return "image/bmp";
   return "image/jpeg";
+}
+
+/** 合并转发子消息里的媒体段 → NormalizedAttachment（图/语音/视频/文件；无 url 略过） */
+function nodeMediaAttachment(seg: ObSegment): NormalizedAttachment | null {
+  const d = MediaDataSchema.safeParse(seg.data);
+  if (!d.success) return null;
+  const url = d.data.url ?? "";
+  if (url === "") return null;
+  const name = d.data.name ?? d.data.file;
+  const kind: NormalizedAttachment["kind"] =
+    seg.type === "image" ? "image" : seg.type === "record" ? "voice" : seg.type === "video" ? "video" : "file";
+  const size = d.data.file_size;
+  return {
+    kind,
+    url,
+    ...(name !== "" ? { filename: name } : {}),
+    ...(size !== undefined && /^\d+$/.test(String(size)) ? { size: Number(size) } : {}),
+    ...(kind === "image" ? { content_type: imageMimeOf(name) } : {}),
+  };
+}
+
+/** 节点消息段：message 数组优先，content 段数组/JSON 串兜底 */
+function nodeSegments(node: ObForwardNode): ObSegment[] {
+  if (Array.isArray(node.message)) return node.message;
+  if (Array.isArray(node.content)) return node.content;
+  if (typeof node.content === "string" && node.content.trim() !== "") return parseCqMessage(node.content);
+  return [];
+}
+
+/** 把 get_forward_msg 拉回的节点摊成 records（子消息文本 + 媒体附件；媒体同时并入宿主附件供
+ *  get_media 按序号索引——与 QQ 拍平同约定：records 媒体是宿主附件的子集，编号共用）。
+ *  返回本次摊平的子消息条数。 */
+function flattenForwardNodes(nodes: ObForwardNode[], acc: SegmentScan): number {
+  let added = 0;
+  for (const node of nodes) {
+    const sender = node.sender ?? {};
+    const authorId = obIdStr(sender.user_id);
+    const authorName =
+      sender.card !== undefined && sender.card !== "" ? sender.card : sender.nickname;
+    let text = "";
+    const media: NormalizedAttachment[] = [];
+    for (const seg of nodeSegments(node)) {
+      if (seg.type === "text") {
+        const d = TextDataSchema.safeParse(seg.data);
+        if (d.success) text += d.data.text;
+      } else {
+        const att = nodeMediaAttachment(seg);
+        if (att !== null) {
+          media.push(att);
+          acc.attachments.push(att);
+        }
+      }
+    }
+    acc.records.push({
+      ord: acc.records.length,
+      depth: 0,
+      ...(authorId !== "" ? { authorOpenid: authorId } : {}),
+      ...(authorName !== undefined && authorName !== "" ? { authorName } : {}),
+      ts:
+        node.time !== undefined && Number.isFinite(node.time) && node.time > 0
+          ? Math.round(node.time * 1000)
+          : null,
+      text: text.trim(),
+      quote: null,
+      attachments: media,
+    });
+    added += 1;
+  }
+  return added;
 }
 
 /** 段遍历累积器 */
@@ -68,6 +140,8 @@ interface SegmentScan {
   quote: NormalizedMessage["quote"];
   /** 结构占位行（[合并转发] / [卡片]），渲染进 content 不进 text */
   placeholders: string[];
+  /** 合并转发拍平子消息（只有实例层拿到 get_forward_msg 结果注入后才产出） */
+  records: NormalizedRecord[];
 }
 
 function scanSegments(segments: ObSegment[], selfId: string): SegmentScan {
@@ -78,6 +152,7 @@ function scanSegments(segments: ObSegment[], selfId: string): SegmentScan {
     attachments: [],
     quote: null,
     placeholders: [],
+    records: [],
   };
   for (const seg of segments) {
     switch (seg.type) {
@@ -129,8 +204,16 @@ function scanSegments(segments: ObSegment[], selfId: string): SegmentScan {
         break;
       }
       case "forward": {
-        ForwardDataSchema.safeParse(seg.data); // 形状容错（v1 不消费 id——不拍平）
-        acc.placeholders.push("[合并转发]");
+        // 实例层若已拿 forward 段的 id 调 get_forward_msg 拉回节点（回填 data.resolved），
+        // 摊成 records；没有（无异步拉取的裸 normalize 重演/离线）则退回占位。
+        const fwd = ForwardSegDataSchema.safeParse(seg.data);
+        const nodes = fwd.success ? fwd.data.resolved ?? [] : [];
+        if (nodes.length > 0) {
+          const n = flattenForwardNodes(nodes, acc);
+          acc.placeholders.push(`[聊天记录·${n}条]`);
+        } else {
+          acc.placeholders.push("[合并转发]");
+        }
         break;
       }
       case "json":
@@ -185,7 +268,7 @@ function normalizeMessage(botId: string, ev: ObEvent, selfId: string): Normalize
     text: scan.text,
     content: body,
     quote: scan.quote,
-    records: [], // forward 段 v1 不拍平（占位行已进 content）
+    records: scan.records, // 合并转发拍平子消息（实例层拉回 get_forward_msg 注入后有值）
     mentions: scan.mentions,
     attachments: scan.attachments,
     msgIdx: msgId, // OneBot 的引用锚 = message_id 本身

@@ -38,6 +38,18 @@ async function waitFor(cond: () => boolean, label = "condition", timeoutMs = 400
 
 interface FakeAction extends ObActionReq {}
 
+/** 假件动作应答 data 的具体形状（登录 / 陌生人 / 发送 / 合并转发拉取四类）。 */
+interface FakeResultData {
+  user_id?: number;
+  nickname?: string;
+  message_id?: number;
+  messages?: Array<{
+    time?: number;
+    sender?: { user_id?: number; nickname?: string };
+    message?: Array<{ type: string; data: { text?: string; url?: string; file?: string } }>;
+  }>;
+}
+
 interface FakeBotHandle {
   url: string;
   push(ev: ObEvent): void;
@@ -66,13 +78,29 @@ function startFakeBot(opts: { selfId: string; token?: string; strangers?: Record
         const msg = parseJsonWith(ObActionReqSchema, String(data));
         if (msg === null) return;
         received.push(msg);
-        let resultData: { user_id?: number; nickname?: string; message_id?: number } | null = null;
+        let resultData: FakeResultData | null = null;
         if (msg.action === "get_login_info") {
           resultData = { user_id: Number(opts.selfId), nickname: "fake-bot" };
         } else if (msg.action === "get_stranger_info") {
           const uid = Number(msg.params?.["user_id"]);
           const nick = opts.strangers?.[uid];
           resultData = nick !== undefined ? { user_id: uid, nickname: nick } : null;
+        } else if (msg.action === "get_forward_msg") {
+          // 合并转发拉取：返回两条节点（文本 + 图片），驱动实例层富化路径
+          resultData = {
+            messages: [
+              {
+                time: 1700000001,
+                sender: { user_id: 1, nickname: "甲" },
+                message: [{ type: "text", data: { text: "转发正文" } }],
+              },
+              {
+                time: 1700000002,
+                sender: { user_id: 2, nickname: "乙" },
+                message: [{ type: "image", data: { file: "p.jpg", url: "https://x/p.jpg" } }],
+              },
+            ],
+          };
         } else if (
           msg.action === "send_group_msg" ||
           msg.action === "send_private_msg" ||
@@ -316,6 +344,95 @@ test("私聊昵称富化：群名册映射优先 → miss 走 get_stranger_info 
       fake.actions().some((a) => a.action === "get_stranger_info"),
       "应有 get_stranger_info 调用",
     );
+  } finally {
+    inst.stop();
+    await Promise.race([
+      start,
+      sleep(2000).then(() => {
+        throw new Error("stop 未即时返回");
+      }),
+    ]);
+    await fake.close();
+  }
+});
+
+test("实例：合并转发事件 → 先 get_forward_msg 拉回节点注入段 resolved 再 ingest", async () => {
+  const fx = createTestHost();
+  const fake = await startFakeBot({ selfId: SELF });
+  const inst = makeInstance(fx, fake.url);
+  const start = inst.start();
+  try {
+    await waitFor(() => fx.statuses.some((s) => s.state === "ready"), "ready");
+    fake.push(groupTextEvent("早"));
+    await waitFor(() => fx.ingested.length >= 1, "普通消息先走");
+    const fwdEvent: ObEvent = {
+      time: 1700000000,
+      self_id: Number(SELF),
+      post_type: "message",
+      message_type: "group",
+      sub_type: "normal",
+      message_id: 2001,
+      user_id: 42,
+      group_id: 987654,
+      message: [{ type: "forward", data: { id: "FWDID" } }],
+      raw_message: "[CQ:forward,id=FWDID]",
+      sender: { user_id: 42, nickname: "Venti", role: "member" },
+    };
+    fake.push(fwdEvent);
+    await waitFor(() => fx.ingested.length >= 2, "ingested");
+    // 实例层按 forward 段 id 调了 get_forward_msg
+    const call = fake.actions().find((a) => a.action === "get_forward_msg");
+    assert.ok(call !== undefined);
+    assert.equal(call.params?.["id"], "FWDID");
+    // 入库的事件段已回填 resolved 节点（parser 据此摊 records）——序列化后可见拉回的正文
+    const payloadJson = JSON.stringify(fx.ingested[1]!.payload);
+    assert.equal(payloadJson.includes('"resolved"'), true);
+    assert.equal(payloadJson.includes("转发正文"), true);
+  } finally {
+    inst.stop();
+    await Promise.race([
+      start,
+      sleep(2000).then(() => {
+        throw new Error("stop 未即时返回");
+      }),
+    ]);
+    await fake.close();
+  }
+});
+
+test("实例：私聊消息带 forward 段 → 昵称映射与转发拉取都生效（复合富化）", async () => {
+  const fx = createTestHost();
+  const fake = await startFakeBot({ selfId: SELF });
+  const inst = makeInstance(fx, fake.url);
+  const start = inst.start();
+  try {
+    await waitFor(() => fx.statuses.some((s) => s.state === "ready"), "ready");
+    // ① 群消息建立名册映射（42 → 温迪）
+    fake.push(groupTextEvent("大家好"));
+    await waitFor(() => fx.ingested.length >= 1, "群消息 ingest");
+    // ② 同人私聊且带合并转发段 → 昵称注入 + get_forward_msg 拉回，一并落 ingest
+    fake.push({
+      ...privateTextEvent(42, "[转发]"),
+      message_id: 2010,
+      message: [{ type: "forward", data: { id: "PFWD" } }],
+      raw_message: "[CQ:forward,id=PFWD]",
+    });
+    await waitFor(() => fx.ingested.length >= 2, "私聊转发 ingest");
+    assert.equal(fx.ingested.length, 2); // 群消息 + 私聊转发，无多发不重发
+    const payload = fx.ingested[1]!.payload as {
+      platform: string;
+      event: {
+        sender?: { nickname?: string };
+        message: Array<{
+          data?: { resolved?: Array<{ message?: Array<{ type: string; data?: { text?: string } }> }> };
+        }>;
+      };
+    };
+    assert.equal(payload.event.sender?.nickname, "温迪"); // 名册映射照常注入
+    const resolved = payload.event.message[0]?.data?.resolved;
+    assert.equal(resolved?.length, 2); // 转发节点已回填
+    assert.equal(resolved?.[0]?.message?.[0]?.data?.text, "转发正文");
+    assert.ok(fake.actions().some((a) => a.action === "get_forward_msg"));
   } finally {
     inst.stop();
     await Promise.race([
