@@ -7,13 +7,15 @@ const zh = {
   cfg_file_missing:
     "配置文件缺失：{path}。请复制仓库根的 config.toml.example 为 config.toml（服务参数与连接器声明都在其中）。",
   cfg_unknown_key:
-    'config.toml 存在未知键 "{key}"（允许：host/port/data_dir/ui_dist_dir/log_content/log_level/log_format/connectors；凭据绝不进 toml）。',
+    'config.toml 存在未知键 "{key}"（允许：host/port/data_dir/ui_dist_dir/log_content/log_level/log_format/public_base_url/connectors；凭据绝不进 toml）。',
   cfg_bad_type: "配置无效：{key} 类型错误，必须是{type}。",
   type_string: "字符串",
   cfg_bad_bool: "配置无效：{key}={value}，只接受 true / false。",
   cfg_bad_port: "配置无效：port={value}，必须是 1-65535 的整数。",
   cfg_bad_log_format:
     "配置无效：log_format={value}，只接受 pretty（人类可读，缺省）或 json（JSON 行，供采集端解析）。",
+  cfg_bad_public_base_url:
+    "配置无效：public_base_url={value}，必须是 http(s):// 开头的完整 URL（如 https://mcp.example.com；不带路径也能用，尾斜杠自动去除）。",
   // —— 启动 ——
   boot_db_fail:
     "数据库初始化失败：{path}（{reason}）。检查 DATA_DIR 是否存在且可写。",
@@ -104,13 +106,15 @@ const en: Translation = {
   cfg_file_missing:
     "Config file missing: {path}. Copy config.toml.example from the repo root to config.toml (server options and connector declarations live there).",
   cfg_unknown_key:
-    'config.toml has unknown key "{key}" (allowed: host/port/data_dir/ui_dist_dir/log_content/log_level/log_format/connectors; credentials never go into toml).',
+    'config.toml has unknown key "{key}" (allowed: host/port/data_dir/ui_dist_dir/log_content/log_level/log_format/public_base_url/connectors; credentials never go into toml).',
   cfg_bad_type: "Invalid config: {key} must be {type}.",
   type_string: "a string",
   cfg_bad_bool: "Invalid config: {key}={value}, only true / false accepted.",
   cfg_bad_port: "Invalid config: port={value}, must be an integer in 1-65535.",
   cfg_bad_log_format:
     "Invalid config: log_format={value}, only pretty (default) or json is accepted.",
+  cfg_bad_public_base_url:
+    "Invalid config: public_base_url={value} must be a full URL starting with http(s):// (e.g. https://mcp.example.com); path is optional, trailing slashes are stripped.",
   boot_db_fail:
     "Database init failed: {path} ({reason}). Check DATA_DIR exists and is writable.",
   boot_listen_fail:

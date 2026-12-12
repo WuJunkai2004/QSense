@@ -41,8 +41,20 @@ log_format = "json"
   assert.equal(cfg.logFormat, "json");
 });
 
-test("connectors 节委托 decl 解析（详细用例见 connectors-loader.test.ts）", () => {
-  const cfg = configFromToml(`
+test("public_base_url 解析：http(s) 校验 + 尾斜杠规范化；缺省=不设（按请求 Host 现算）", () => {
+  const cfg = configFromToml(`public_base_url = "https://mcp.example.com/"`);
+  assert.equal(cfg.publicBaseUrl, "https://mcp.example.com");
+  const kept = configFromToml(`public_base_url = "https://mcp.example.com/mcp"`);
+  assert.equal(kept.publicBaseUrl, "https://mcp.example.com/mcp");
+  const unset = configFromToml("");
+  assert.equal(unset.publicBaseUrl, undefined);
+  // 非法形态拒启（可操作文案）
+  assert.throws(() => configFromToml(`public_base_url = "mcp.example.com"`), /public_base_url/);
+  assert.throws(() => configFromToml(`public_base_url = "ftp://x.example"`), /public_base_url/);
+  assert.throws(() => configFromToml("public_base_url = 1"), /public_base_url/);
+});
+
+test("connectors 节委托 decl 解析（详细用例见 connectors-loader.test.ts）", () => {  const cfg = configFromToml(`
 [connectors.qq]
 package = "@qsense/connector-qq"
 source = "file:packages/connector-qq"

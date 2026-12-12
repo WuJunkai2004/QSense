@@ -27,6 +27,8 @@ export interface Config {
   logContent: boolean;
   logLevel: Level;
   logFormat: LogFormat;
+  /** 公网暴露 base URL（OAuth 2.1 元数据/iss 用；缺省=按请求 Host 现算，同 llms.txt 惯例） */
+  publicBaseUrl?: string;
   /** 连接器声明清单（[connectors.*]；存在即启用） */
   connectors: ConnectorDecl[];
 }
@@ -40,6 +42,7 @@ const TOP_KEYS = new Set([
   "log_content",
   "log_level",
   "log_format",
+  "public_base_url",
   "connectors",
 ]);
 
@@ -97,6 +100,29 @@ function logLevelOf(doc: TomlTable): Level {
   return levelFromRaw(raw);
 }
 
+/** public_base_url：http(s):// 形态校验，规范化去尾斜杠；缺省/空串=不设（按请求 Host 现算） */
+function publicBaseUrlOf(doc: TomlTable): string | undefined {
+  const raw = doc["public_base_url"];
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string") {
+    throw new Error(
+      t("cfg_bad_type", { key: "public_base_url", type: t("type_string") }),
+    );
+  }
+  const v = raw.trim().replace(/\/+$/, "");
+  if (v === "") return undefined;
+  let proto = "";
+  try {
+    proto = new URL(v).protocol;
+  } catch {
+    proto = "";
+  }
+  if (proto !== "http:" && proto !== "https:") {
+    throw new Error(t("cfg_bad_public_base_url", { value: raw }));
+  }
+  return v;
+}
+
 /** config.toml 源文 → Config；语法/类型错误抛可操作中文错误（经 i18n）。
  *  文档类型使用 smol-toml 的 TomlTable，按键读取后逐项校验类型。 */
 export function configFromToml(source: string): Config {
@@ -123,6 +149,9 @@ export function configFromToml(source: string): Config {
     logContent: boolOf(doc, "log_content", false),
     logLevel: logLevelOf(doc),
     logFormat: logFormatOf(doc),
+    ...(publicBaseUrlOf(doc) !== undefined
+      ? { publicBaseUrl: publicBaseUrlOf(doc) }
+      : {}),
     connectors: connectorDeclsOf(doc),
   };
 }

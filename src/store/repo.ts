@@ -100,6 +100,37 @@ interface UpsertMemberParams {
 /** 运行时设置（kv settings:runtime:v1）——读端 schema 把关，坏档按安全默认 */
 const RuntimeSettingsSchema = z.object({ sendEnable: z.boolean() });
 
+/** OAuth 客户端配置（kv oauth:client:<botId>）——WebUI 设置页唯一写入入口。
+ *  client_secret 与 agent_token 同原则明文落库；redirect_prefix 必须以 http(s)://
+ *  开头且以 / 结尾（尾斜杠强制，防 example.com.evil 借前缀匹配绕过）。 */
+export const OAuthClientConfigSchema = z.object({
+  client_id: z.string().min(1),
+  client_secret: z.string().min(1),
+  redirect_prefix: z.string().min(1),
+});
+export type OAuthClientConfig = z.infer<typeof OAuthClientConfigSchema>;
+
+/** OAuth 签发物（kv oauth:code|at|rt:<token>）——授权码/访问令牌/刷新令牌共用形状，
+ *  按需带可选字段：code 带 redirect_uri+challenge；rt 带 at（配对签发的 access token，
+ *  刷新轮换时一并作废）。exp=绝对过期时间（epoch ms），读端懒过期（过期即删即 null）。 */
+const OAuthGrantRecordSchema = z.object({
+  bot_id: z.string().min(1),
+  client_id: z.string().min(1),
+  exp: z.number(),
+  redirect_uri: z.string().optional(),
+  challenge: z.string().optional(),
+  at: z.string().optional(),
+});
+export type OAuthGrantRecord = z.infer<typeof OAuthGrantRecordSchema>;
+/** 签发物种类：code=授权码（一次性）/ at=access token / rt=refresh token（轮换） */
+export type OAuthGrantKind = "code" | "at" | "rt";
+
+const OAUTH_GRANT_PREFIX: Record<OAuthGrantKind, string> = {
+  code: "oauth:code:",
+  at: "oauth:at:",
+  rt: "oauth:rt:",
+};
+
 /** TTS 全局配置（kv tts:config:v1）——api_key 允许空串（=不带 Authorization 头） */
 const TtsConfigSchema = z.object({
   base_url: z.string().min(1),
@@ -286,6 +317,8 @@ export class Repo {
   private readonly upsertMemberStmt: Database.Statement<[UpsertMemberParams]>;
   private readonly kvGetStmt: Database.Statement<[string], { v: string }>;
   private readonly kvSetStmt: Database.Statement<[string, string]>;
+  private readonly kvDelStmt: Database.Statement<[string]>;
+  private readonly kvScanStmt: Database.Statement<[string], { k: string; v: string }>;
   private readonly insertSendStmt: Database.Statement<
     [
       string,
@@ -498,6 +531,10 @@ export class Repo {
     );
     this.kvSetStmt = db.prepare(
       "INSERT INTO kv(k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+    );
+    this.kvDelStmt = db.prepare<[string]>("DELETE FROM kv WHERE k = ?");
+    this.kvScanStmt = db.prepare<[string], { k: string; v: string }>(
+      "SELECT k, v FROM kv WHERE k LIKE ?",
     );
     this.insertSendStmt = db.prepare(`
       INSERT INTO sends(bot_id, target_openid, kind, reply_msg_id, msg_seq, payload_hash, status, created_at)
@@ -866,6 +903,82 @@ export class Repo {
 
   setTtsEnabled(botId: string, enabled: boolean): void {
     this.kvSetStmt.run(`tts:${botId}`, enabled ? "enable" : "disable");
+  }
+
+  // —— OAuth 2.1（Authorization Code + PKCE）公网客户端鉴权：全量 kv 存储 ——
+  // 客户端配置 oauth:client:<botId>（WebUI 设置页唯一写入入口）；签发物
+  // oauth:code|at|rt:<token>（本层只管存取与懒过期，签发/校验逻辑在 server/oauth.ts）。
+
+  /** bot 的 OAuth 客户端配置；null=未配置（/authorize 对该 client_id 一律拒绝）。
+   *  坏档按未配置处理（安全默认），与 TTS 配置同纪律。 */
+  getOAuthClient(botId: string): OAuthClientConfig | null {
+    const row = this.kvGetStmt.get(`oauth:client:${botId}`);
+    if (row === undefined) return null;
+    return parseJsonWith(OAuthClientConfigSchema, row.v);
+  }
+
+  /** 写入/清除（cfg=null 删除键）OAuth 客户端配置 */
+  setOAuthClient(botId: string, cfg: OAuthClientConfig | null): void {
+    if (cfg === null) {
+      this.kvDelStmt.run(`oauth:client:${botId}`);
+      return;
+    }
+    this.kvSetStmt.run(`oauth:client:${botId}`, JSON.stringify(cfg));
+  }
+
+  /** client_id → bot（/authorize 的 client 路由）：oauth:client:* 全量扫描比对
+   *  （bot 数量为个位数，扫描即可；键后缀即 botId）。 */
+  findOAuthBotByClientId(clientId: string): {
+    botId: string;
+    config: OAuthClientConfig;
+  } | null {
+    const rows = this.kvScanStmt.all("oauth:client:%");
+    const prefixLen = "oauth:client:".length;
+    for (const row of rows) {
+      const cfg = parseJsonWith(OAuthClientConfigSchema, row.v);
+      if (cfg !== null && cfg.client_id === clientId) {
+        return { botId: row.k.slice(prefixLen), config: cfg };
+      }
+    }
+    return null;
+  }
+
+  /** 写入签发物（授权码/访问令牌/刷新令牌） */
+  putOAuthGrant(kind: OAuthGrantKind, token: string, rec: OAuthGrantRecord): void {
+    this.kvSetStmt.run(
+      `${OAUTH_GRANT_PREFIX[kind]}${token}`,
+      JSON.stringify(rec),
+    );
+  }
+
+  /** 读签发物：过期即删即 null（懒过期，无后台清扫）；坏档同删。 */
+  getOAuthGrant(kind: OAuthGrantKind, token: string): OAuthGrantRecord | null {
+    const key = `${OAUTH_GRANT_PREFIX[kind]}${token}`;
+    const row = this.kvGetStmt.get(key);
+    if (row === undefined) return null;
+    const rec = parseJsonWith(OAuthGrantRecordSchema, row.v);
+    if (rec === null || rec.exp <= Date.now()) {
+      this.kvDelStmt.run(key);
+      return null;
+    }
+    return rec;
+  }
+
+  /** 单次消费读：读出即删（授权码一次性 / refresh 轮换）——先删后验，重放窗口最小化。
+   *  过期/坏档同删即 null。 */
+  takeOAuthGrant(kind: OAuthGrantKind, token: string): OAuthGrantRecord | null {
+    const key = `${OAUTH_GRANT_PREFIX[kind]}${token}`;
+    const row = this.kvGetStmt.get(key);
+    if (row === undefined) return null;
+    this.kvDelStmt.run(key);
+    const rec = parseJsonWith(OAuthGrantRecordSchema, row.v);
+    if (rec === null || rec.exp <= Date.now()) return null;
+    return rec;
+  }
+
+  /** 显式删除签发物（refresh 轮换时作废配对的旧 access token） */
+  delOAuthGrant(kind: OAuthGrantKind, token: string): void {
+    this.kvDelStmt.run(`${OAUTH_GRANT_PREFIX[kind]}${token}`);
   }
 
   listGroups(botId: string): GroupRow[] {

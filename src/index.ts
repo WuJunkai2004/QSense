@@ -173,6 +173,9 @@ async function main(): Promise<void> {
     assets,
     uiDistDir: config.uiDistDir,
     wait: waitHub,
+    ...(config.publicBaseUrl !== undefined
+      ? { publicBaseUrl: config.publicBaseUrl }
+      : {}),
   });
 
   const gatewayStart = connectors.start();

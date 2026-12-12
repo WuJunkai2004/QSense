@@ -23,6 +23,13 @@ log_level = "info"          # debug/info/warn/error/fatal（非法值宽松回�
 log_format = "pretty"       # pretty（缺省，loguru 风格，TTY 着色）| json（采集端解析）
                             # 终端着色不受本文件管：NO_COLOR/FORCE_COLOR 是 TTY 惯例
 
+# —— 公网暴露（OAuth 2.1 可选） ——
+# Gemini 网页版等标准 OAuth 客户端经 /.well-known 元数据发现本服务时使用；
+# 缺省（注释掉）= 按请求 Host 现算（与 /llms.txt 同惯例）。反代/TLS 部署建议显式
+# 指定公网地址（如 https://mcp.example.com）。客户端配置（client_id/secret/
+# redirect_prefix）不进本文件：WebUI 设置页「OAuth 2.1」栏按 bot 配置，落 SQLite kv。
+# public_base_url = "https://mcp.example.com"
+
 # —— 连接器声明（部署拓扑权威） ——
 # 字段：package = 动态 import 的包说明符（必填）；range = 可选 sdkRange 钉版
 #（semver-lite，如 "^2.0.0"，与插件自声明双重校验）；source = 供应链标注（文档性）。

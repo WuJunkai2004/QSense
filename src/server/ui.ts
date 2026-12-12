@@ -129,6 +129,20 @@ const SettingsWire = z.object({
   mcp_enabled: z
     .array(z.object({ appid: z.string(), enabled: z.boolean() }))
     .optional(),
+  /** OAuth 2.1 客户端配置（每 bot 一份；client_secret 缺省/空串=保留已存值，
+   *  与 tts api_key 同原则——回显打码后无法也不必回传原文） */
+  oauth: z
+    .array(
+      z.object({
+        appid: z.string(),
+        client_id: z.string().min(1),
+        redirect_prefix: z.string().min(1),
+        client_secret: z.string().optional(),
+      }),
+    )
+    .optional(),
+  /** 清除 bot 的 OAuth 客户端配置（连带其已签发令牌失配失效——按 botId 查找，天然隔离） */
+  oauth_clear: z.array(z.object({ appid: z.string() })).optional(),
 });
 
 /** TTS 配置/试听 wire 形状：字段全可选（缺省回退已存配置），词表校验留 handler */
@@ -651,18 +665,30 @@ export function registerUiRoutes(app: FastifyInstance, deps: UiDeps): void {
 
       const settingsPayload = () => ({
         send_enabled: deps.repo.getSendEnable(),
-        bots: registry.list().map((a) => ({
-          appid: a.botId,
-          name: a.name,
-          allow_groups: registry.allowGroupsOf(a.botId),
-          auth_level: registry.authLevelOf(a.botId),
-          tts_enabled: deps.repo.getTtsEnabled(a.botId),
-          receive_enabled: registry.receiveEnabledOf(a.botId),
-          mcp_enabled: registry.mcpEnabledOf(a.botId),
-          gateway:
-            deps.botStatuses().find((st) => st.botId === a.botId)?.state ??
-            "unknown",
-        })),
+        bots: registry.list().map((a) => {
+          const oauthCfg = deps.repo.getOAuthClient(a.botId);
+          return {
+            appid: a.botId,
+            name: a.name,
+            allow_groups: registry.allowGroupsOf(a.botId),
+            auth_level: registry.authLevelOf(a.botId),
+            tts_enabled: deps.repo.getTtsEnabled(a.botId),
+            receive_enabled: registry.receiveEnabledOf(a.botId),
+            mcp_enabled: registry.mcpEnabledOf(a.botId),
+            /** OAuth 2.1 客户端配置回显：secret 只回显有无（原文绝不回传浏览器） */
+            oauth:
+              oauthCfg === null
+                ? null
+                : {
+                    client_id: oauthCfg.client_id,
+                    redirect_prefix: oauthCfg.redirect_prefix,
+                    secret_set: oauthCfg.client_secret !== "",
+                  },
+            gateway:
+              deps.botStatuses().find((st) => st.botId === a.botId)?.state ??
+              "unknown",
+          };
+        }),
       });
 
       plugin.get("/settings", async () => settingsPayload());
@@ -742,6 +768,66 @@ export function registerUiRoutes(app: FastifyInstance, deps: UiDeps): void {
               }
               registry.setMcpEnabled(item.appid, item.enabled);
               uiLog.info("mcp toggle via ui", { appid: item.appid, enabled: item.enabled });
+            }
+          }
+          // OAuth 2.1 客户端配置（每 bot 一份，kv oauth:client:<botId>）：
+          // redirect_prefix 强制 http(s):// 开头 + / 结尾——前缀匹配（startsWith）
+          // 在无尾斜杠时可被同域仿冒后缀绕过（example.com 配置会被
+          // example.com.evil/ 命中），尾斜杠是这条防线的根基。
+          if (body.oauth_clear !== undefined) {
+            for (const item of body.oauth_clear) {
+              if (registry.get(item.appid) === undefined) {
+                throw new BotRegistryError(
+                  "oauth_clear 项无效：appid 已注册才可清除。",
+                );
+              }
+              deps.repo.setOAuthClient(item.appid, null);
+              uiLog.info("oauth client cleared via ui", { appid: item.appid });
+            }
+          }
+          if (body.oauth !== undefined) {
+            for (const item of body.oauth) {
+              if (registry.get(item.appid) === undefined) {
+                throw new BotRegistryError(
+                  "oauth 项无效：需要 { appid, client_id, redirect_prefix, client_secret? }，且 appid 已注册。",
+                );
+              }
+              let prefix: URL;
+              try {
+                prefix = new URL(item.redirect_prefix);
+              } catch {
+                prefix = new URL("https://invalid.invalid/");
+              }
+              if (
+                (prefix.protocol !== "https:" && prefix.protocol !== "http:") ||
+                prefix.search !== "" ||
+                prefix.hash !== "" ||
+                !item.redirect_prefix.endsWith("/")
+              ) {
+                throw new BotRegistryError(
+                  "redirect_prefix 形状非法：必须以 http(s):// 开头且以 / 结尾（如 https://client.example/auth/callback/）——无查询与 #fragment；尾斜杠防止同域仿冒后缀（example.com.evil）绕过前缀匹配。",
+                );
+              }
+              // client_secret 留空 = 保持已存值（回显打码，无法回传原文）；首次配置必填
+              const existing = deps.repo.getOAuthClient(item.appid);
+              const secret =
+                item.client_secret !== undefined && item.client_secret !== ""
+                  ? item.client_secret
+                  : existing?.client_secret ?? "";
+              if (secret === "") {
+                throw new BotRegistryError(
+                  "client_secret 缺失：首次配置必填；已配置的 bot 留空表示保持原值。",
+                );
+              }
+              deps.repo.setOAuthClient(item.appid, {
+                client_id: item.client_id,
+                client_secret: secret,
+                redirect_prefix: item.redirect_prefix,
+              });
+              uiLog.info("oauth client configured via ui", {
+                appid: item.appid,
+                client_id: item.client_id,
+              });
             }
           }
           return settingsPayload();

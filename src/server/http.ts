@@ -14,6 +14,11 @@ import { Repo } from "../store/repo";
 import { bearerOk, createMcpHandler } from "../tools/mcp";
 import { registerUiRoutes } from "./ui";
 import {
+  oauthBotOfAccessToken,
+  publicBaseOf,
+  registerOAuthRoutes,
+} from "./oauth";
+import {
   buildLlmsDoc,
   buildMcpDoc,
   buildPlatformPage,
@@ -73,6 +78,8 @@ export interface ServerDeps {
   uiDistDir?: string;
   /** /wait 长轮询事件中枢（宿主唤醒面；缺省=端点 501 不装配） */
   wait?: WaitHub;
+  /** 公网暴露 base URL（OAuth 元数据/iss；缺省=按请求 Host 现算，llms.txt 同款） */
+  publicBaseUrl?: string;
 }
 
 /** Authorization: Bearer <token> 提取；无效返回 null */
@@ -145,11 +152,21 @@ export function buildServer(deps: ServerDeps) {
     url: "/mcp",
     handler: async (req, reply) => {
       const bearer = bearerOf(req.headers.authorization);
+      // token→bot 双源查证：静态 agent_token（bots 表）优先，miss 落 OAuth
+      // access_token（kv oauth:at:*）——两类 token 同语义（1 token=1 bot），
+      // 既有 OpenCode 等静态客户端零影响。
       const botId =
         bearer === null || deps.registry === undefined
           ? null
-          : deps.registry.appIdByToken(bearer);
+          : (deps.registry.appIdByToken(bearer) ??
+            oauthBotOfAccessToken(deps.repo, deps.registry, bearer));
       if (botId === null) {
+        // RFC 6750/9728 质询头：指向 protected-resource 元数据（Gemini 等网页
+        // 客户端据此发现 OAuth 授权服务器）；JSON-RPC 错误体保持既有形态。
+        reply.header(
+          "WWW-Authenticate",
+          `Bearer resource_metadata="${publicBaseOf(req, deps.publicBaseUrl)}/.well-known/oauth-protected-resource"`,
+        );
         reply.code(401).send({
           jsonrpc: "2.0",
           error: {
@@ -443,6 +460,19 @@ export function buildServer(deps: ServerDeps) {
       next: `send_media({ id, media: "asset:${assetId}", text }) for an image or voice message, or send_file({ id, file: "asset:${assetId}", filename, text }) for a file of any type`,
     };
   });
+
+  // —— OAuth 2.1 公网客户端鉴权（4 端点，见 server/oauth.ts）：registry 齐备才
+  // 装配（/authorize 需按 client_id 锚定 bot）；客户端配置唯一入口在 WebUI 设置页 ——
+  if (deps.registry !== undefined) {
+    registerOAuthRoutes(app, {
+      log,
+      repo,
+      registry: deps.registry,
+      ...(deps.publicBaseUrl !== undefined
+        ? { publicBaseUrl: deps.publicBaseUrl }
+        : {}),
+    });
+  }
 
   // WebUI：registry、connectors、botStatuses 齐备时才挂载 /ui
   if (
